@@ -6,6 +6,18 @@
     await i18n.ready;
     const fields = {};
     let csrf = "", step = 0, passed = false, revision = 0;
+    function clearCredentials() {
+        for (const input of Object.values(fields)) if (input.type === "password") input.value = "";
+        csrf = "";
+        passed = false;
+        revision++;
+    }
+    window.addEventListener("pagehide", event => {
+        clearCredentials();
+        if (event.persisted) document.documentElement.hidden = true;
+    });
+    window.addEventListener("pageshow", event => { if (event.persisted) window.location.reload(); });
+    let shownStep = 0, stepRevision = 0;
     const sections = [];
     const requiredFields = new Set(["code", "hosts", "vaultServer", "vaultDatabase", "writerServer", "writerDatabase", "readerServer", "readerDatabase", "adServer", "baseDn", "encryptionThumbprint", "auditThumbprint", "integrityThumbprint"]);
     const node = (tag, text, className) => { const n = document.createElement(tag); if (text !== undefined) i18n.setText(n, text); if (className) n.className = className; return n; };
@@ -101,7 +113,7 @@
     }
     function notice(text, error = false) { const target = $(error ? "setup-error" : "setup-notice"); $(error ? "setup-notice" : "setup-error").hidden = true; target.hidden = false; i18n.setText(target, text); }
     async function post(path, body = request()) {
-        const response = await fetch("/api/setup/" + path, { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json", "X-CSRF-TOKEN": csrf, "X-SETUP-TOKEN": value("code"), "X-Valvra-Language": i18n.language }, body: JSON.stringify(body) });
+        const response = await fetch("/api/setup/" + path, { method: "POST", mode: "same-origin", redirect: "error", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json", "X-CSRF-TOKEN": csrf, "X-SETUP-TOKEN": value("code"), "X-Valvra-Language": i18n.language }, body: JSON.stringify(body) });
         const result = await response.json();
         if (!response.ok) {
             const error = new Error(result.error || t("Kontrollen kunde inte slutföras."));
@@ -127,13 +139,15 @@
         return true;
     }
     function show(focus = false) {
+        if (shownStep !== step) { shownStep = step; stepRevision++; }
+        i18n.setText($("step-position"), t("Steg {current} av {total}", {current:step + 1, total:sections.length}));
         sections.forEach((s, i) => s.hidden = i !== step); Array.from($("steps").children).forEach((s, i) => { s.classList.toggle("current", i === step); const button = s.querySelector("button"); if (i === step) button.setAttribute("aria-current", "step"); else button.removeAttribute("aria-current"); });
         $("previous").disabled = step === 0; $("next").hidden = step === sections.length - 1;
         if (step === sections.length - 1) renderReview();
         if (focus) sections[step].querySelector("h2").focus();
     }
     const intro = section(t("Webbplats och installationskod"), t("Installationen kräver Windows-inloggning och den privata engångskoden från installationskommandot."));
-    guidance(document.querySelector(".setup-intro"), "Förbered först IIS, Windows-inloggning och tjänstekontot. Installationsskriptet visar engångskoden och certifikatens tumavtryck.", [
+    guidance(intro, "Förbered först IIS, Windows-inloggning och tjänstekontot. Installationsskriptet visar engångskoden och certifikatens tumavtryck.", [
         ["Förbered servern och kör installationsskriptet", "README.md#installation--windows-and-iis"]
     ]);
     field(intro, "code", t("Installationskod"), "", "password", t("Koden genereras på servern med --initialize-setup. Den förbrukas när installationen sparas.")).maxLength = 64;
@@ -294,7 +308,7 @@
     });
     finish.addEventListener("click", async () => {
         if (!passed) return; finish.disabled = validate.disabled = true;
-        try { await post("finish"); Object.values(fields).forEach(input => { if (input.type === "password") input.value = ""; });
+        try { await post("finish"); clearCredentials();
             $("steps").replaceChildren(); $("setup-form").replaceChildren(); const complete = node("div", undefined, "setup-complete"); const heading = node("h2", t("Installationen är sparad")); heading.tabIndex = -1; complete.append(heading, node("p", t("Starta om Valvras IIS-applikationspool. Öppna sedan webbplatsen igen för att använda valvet."))); const link = node("a", t("Öppna Valvra"), "button primary"); link.href = "/"; complete.append(link); $("setup-form").append(complete); heading.focus(); notice(t("Engångskoden har förbrukats. Konfigurationen är krypterad på servern."));
         } catch (error) {
             if (error.checks) { renderChecks(error.checks); passed = false; }
@@ -326,11 +340,39 @@
     save.addEventListener("click", () => draftAction(async () => {
         await saveDraft(); notice(t("Utkastet är sparat krypterat på servern. Installationen är inte slutförd."));
     }));
+    let draftBaseline = draft();
+    function replacesWork(saved) {
+        const current = draft();
+        return passed || (step !== draftBaseline.step && step !== saved.step)
+            || Object.entries(saved.fields).some(([key,value]) => Object.hasOwn(current.fields,key)
+                && current.fields[key] !== draftBaseline.fields[key] && current.fields[key] !== value)
+            || Object.values(fields).some(input => input !== fields.code && input.type === "password" && input.value.length > 0);
+    }
+    async function confirmDraft() {
+        const modal = node("dialog"), title = node("h2",t("Ersätt pågående installation?"));
+        title.id = "draft-confirm-title"; modal.setAttribute("aria-labelledby",title.id);
+        const details = node("p",t("Det sparade utkastet ersätter dina uppgifter. Lösenord måste anges igen."));
+        const keep = node("button",t("Behåll mina uppgifter"),"button");
+        const replace = node("button",t("Läs in sparat utkast"),"button primary");
+        keep.type = replace.type = "button";
+        const actions = node("div",undefined,"actions"); actions.append(keep,replace);
+        modal.append(title,details,actions); document.body.append(modal);
+        const decision = new Promise(resolve => modal.addEventListener("close",() => resolve(modal.returnValue === "replace"),{once:true}));
+        keep.addEventListener("click",() => modal.close());
+        replace.addEventListener("click",() => modal.close("replace"));
+        modal.showModal(); keep.focus();
+        const accepted = await decision;
+        modal.remove();
+        return accepted;
+    }
     restore.addEventListener("click", () => draftAction(async () => {
-        const loadedRevision = revision;
+        const loadedRevision = revision, loadedStepRevision = stepRevision;
+        const current = () => loadedRevision === revision && loadedStepRevision === stepRevision && restore.isConnected;
         const result = await post("draft/load", {});
-        if (loadedRevision !== revision) return;
+        if (!current()) return;
         if (!result.draft) { notice(t("Det finns inget sparat utkast.")); return; }
+        if (replacesWork(result.draft) && !await confirmDraft()) { restore.disabled = false; restore.focus(); return; }
+        if (!current()) return;
         const apply = () => {
             for (const [key, saved] of Object.entries(result.draft.fields)) {
                 if (!fields[key] || excludedDraftFields.has(key) || fields[key].type === "password") continue;
@@ -343,6 +385,7 @@
         Object.values(fields).forEach(input => input.dispatchEvent(new Event("change", {bubbles: true})));
         apply(); Object.values(fields).forEach(input => { if (input.type === "password" && input !== fields.code) input.value = ""; });
         invalidate(); step = Math.max(0, Math.min(4, result.draft.step)); show(true);
+        draftBaseline = draft();
         notice(t("Utkastet är inläst. Kör kontrollerna igen innan installationen slutförs."));
     }));
     document.addEventListener("valvra:languagechange", () => { if (step === sections.length - 1) renderReview(); });
@@ -350,22 +393,50 @@
     const retry = node("button", t("Försök igen"), "button");
     retry.type = "button"; retry.hidden = true;
     $("setup-form").before(retry);
+    function openWizard(installed, focus) {
+        $("installed-actions").hidden = true;
+        $("steps").hidden = $("setup-form").hidden = $("setup-storage").hidden = false;
+        intro.querySelector(".setup-guidance").hidden = installed;
+        i18n.setText($("setup-title"), installed ? t("Ändra befintlig konfiguration") : t("Välkommen till Valvra"));
+        i18n.setText($("setup-description"), installed
+            ? t("Ange hela konfigurationen och behåll tidigare nyckelidentifierare. När du slutför guiden ersätts de sparade inställningarna.")
+            : t("Anslut databaserna och Active Directory. Vi kontrollerar säkerhetsinställningarna innan valvet öppnas."));
+        show(focus);
+    }
+    $("reconfigure").addEventListener("click", () => openWizard(true, true));
     async function loadStatus() {
         const retrying = !retry.hidden;
         retry.disabled = true;
         $("steps").hidden = $("setup-form").hidden = true;
         notice(t("Läser in…"));
         try {
-            const response = await fetch("/api/setup/status", {credentials:"same-origin", cache:"no-store", headers:{"X-Valvra-Language":i18n.language}});
+            const response = await fetch("/api/setup/status", {mode:"same-origin", redirect:"error", credentials:"same-origin", cache:"no-store", headers:{"X-Valvra-Language":i18n.language}});
             if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? t("Windows-inloggningen kunde inte verifieras.") : t("Installationsstatus kunde inte läsas."));
             const status = await response.json();
             csrf = status.csrfToken;
             retry.hidden = true;
-            if (status.canConfigure) {
+            if (status.restartRequired) {
                 $("setup-notice").hidden = true;
-                $("steps").hidden = $("setup-form").hidden = false;
-                if (retrying) show(true);
-            } else notice(status.installed ? t("Valvra är redan konfigurerat. För att ändra installationen, generera en ny engångskod på servern enligt README.") : t("Generera en installationskod på servern enligt README."));
+                i18n.setText($("setup-title"), t("Installationen är sparad"));
+                i18n.setText($("setup-description"), t("Starta om Valvras IIS-applikationspool. Öppna sedan webbplatsen igen för att använda valvet."));
+                const vault = node("a",t("Öppna Valvra"),"button primary");
+                vault.href = "/";
+                $("setup-description").after(vault);
+            } else if (status.installed) {
+                $("setup-notice").hidden = true;
+                i18n.setText($("setup-title"), t("Valvra är installerat"));
+                i18n.setText($("setup-description"), t("Körande version: {version}", {version:status.version || "—"}));
+                $("installed-actions").hidden = false;
+                $("reconfigure").hidden = !status.canConfigure;
+                $("reconfigure-help").hidden = status.canConfigure;
+                if (retrying) $("setup-title").focus();
+            } else if (status.canConfigure) {
+                $("setup-notice").hidden = true;
+                openWizard(false, retrying);
+            } else {
+                document.querySelector(".setup-intro").append(intro.querySelector(".setup-guidance"));
+                notice(t("Generera en installationskod på servern enligt README."));
+            }
         } catch (error) {
             notice(error instanceof TypeError ? t("Installationsstatus kunde inte läsas.") : error.message, true);
             retry.hidden = false;

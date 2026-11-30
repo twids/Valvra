@@ -96,6 +96,21 @@ public sealed class LicenseSecurityTests
     }
 
     private static Task<Guid> Create(VaultServiceTests.Fixture f) => f.Vault.SaveLicenseAsync(f.User, null, f.ResourceId, "Product", "Vendor", "R", 2, null, new("original-key", "original-note"), 0, "test", default);
+
+    [Fact]
+    public async Task RecycledLicenseKeepsItsAssignmentsUntilRestored()
+    {
+        await using var f = await VaultServiceTests.Fixture.CreateAsync();
+        var id = await Create(f);
+        var assignment = await f.Vault.AssignLicenseAsync(f.User,
+            new LicenseAssignment { LicenseId = id, UserProvider = "ad", UserId = "user", Seats = 1 }, "assign", default);
+        await f.Vault.SetLicenseDeletedAsync(f.User, id, true, 2, "delete", default);
+        await Assert.ThrowsAsync<AccessDeniedException>(() => f.Vault.UnassignLicenseAsync(f.User, assignment, "remove", default));
+        await f.Vault.SetLicenseDeletedAsync(f.User, id, false, 3, "restore", default);
+        Assert.Equal(assignment, Assert.Single(await f.Vault.AssignmentsAsync(f.User, id, default)).Id);
+        await f.Vault.UnassignLicenseAsync(f.User, assignment, "remove", default);
+        Assert.Empty(await f.Vault.AssignmentsAsync(f.User, id, default));
+    }
     private static Task SetPermissions(VaultServiceTests.Fixture f, VaultPermission permissions) => f.Integrity.RunAsync(async () =>
     { (await f.Db.Grants.SingleAsync()).Permissions = permissions; await f.Integrity.SaveAsync(default); }, default);
 }

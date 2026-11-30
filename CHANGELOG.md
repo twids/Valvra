@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a Windows setup executable for IIS installation and in-place upgrades. It prepares vault and audit databases using the operator's Windows identity, presents pending migrations and keeps a failed upgrade offline for retry.
+
+- Add an upgrade guide to Setup and Administration → About Valvra, with local package checksum comparison, provider-specific instructions and a printable maintenance plan. The Windows package includes SQL Server and PostgreSQL scripts for upgrading the 1.3.0 vault schema to AccessExclusions.
+
 - Make password/license creation discoverable when content permissions are missing, and keep the unaffected content panel available after a failed read.
 - Edit existing direct resource/group grants with fixed recipients, revision checks and exact permission/schedule preservation. Verify multi-level inheritance and revocation.
 - Simplify license creation, identify the resource and seat usage before deletion, provide license recovery from the overview, and improve settings form spacing.

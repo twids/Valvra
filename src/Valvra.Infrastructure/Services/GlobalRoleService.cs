@@ -30,7 +30,7 @@ public sealed class GlobalRoleService(VaultDbContext db, VaultIntegrity integrit
             IsGlobalAdministrator = actor.IsEnabled && roles.HasFlag(GlobalRole.GlobalAdministrator),
             IsLicenseAdministrator = actor.IsEnabled && roles.HasFlag(GlobalRole.LicenseAdministrator) };
     }, ct);
-    public async Task RequireAsync(Actor actor, GlobalRole required, CancellationToken ct)
+    public async Task<Actor> RequireAsync(Actor actor, GlobalRole required, CancellationToken ct)
     {
         var fresh = await ApplyAsync(actor, ct);
         if (!fresh.IsEnabled || (required switch {
@@ -40,6 +40,15 @@ public sealed class GlobalRoleService(VaultDbContext db, VaultIntegrity integrit
             GlobalRole.LicenseAdministrator => !fresh.IsLicenseAdministrator,
             GlobalRole.Auditor => !fresh.IsAuditor,
             _ => true })) throw new AccessDeniedException();
+        return fresh;
+    }
+    public async Task<Actor> RequireFreshAsync(Actor actor, GlobalRole required, CancellationToken ct)
+    {
+        if (!actor.IsEnabled || actor.Provider != directory.ProviderId) throw new AccessDeniedException();
+        var resolved = await directory.ResolveAsync(actor.SubjectId, ct);
+        if (!resolved.IsEnabled || resolved.Provider != actor.Provider || resolved.SubjectId != actor.SubjectId)
+            throw new AccessDeniedException();
+        return await RequireAsync(resolved, required, ct);
     }
     public Task<IReadOnlyList<GlobalRoleView>> ReadAsync(Actor actor, CancellationToken ct) => integrity.RunAsync<IReadOnlyList<GlobalRoleView>>(async () =>
     {
@@ -62,7 +71,6 @@ public sealed class GlobalRoleService(VaultDbContext db, VaultIntegrity integrit
                 || (roles & ~All) != 0) throw new VaultValidationException("Globala rättigheter kan endast tilldelas personkonton hos den aktiva providern.");
             return await audit.MutationAsync(actor, "GlobalRoles.Update", integrity.InstallationId, correlation, async token =>
             {
-                await RequireAsync(actor, GlobalRole.AccessAdministrator, token);
                 var rows = await Rows(token); var existing = rows.SingleOrDefault(x => x.Provider == provider && x.SubjectId == subjectId);
                 if ((existing?.Revision ?? 0) != revision) throw new VaultConflictException("Posten har ändrats. Ladda om före nytt försök.");
                 // Reductions remain possible after an account is disabled or removed.
@@ -88,6 +96,7 @@ public sealed class GlobalRoleService(VaultDbContext db, VaultIntegrity integrit
                         }
                         if (!replacement) throw new VaultValidationException("Den sista administratören för denna rättighet kan inte tas bort.");
                     }
+                await RequireFreshAsync(actor, GlobalRole.AccessAdministrator, token);
                 if (existing is not null && roles == GlobalRole.None) { db.Grants.Remove(existing); return existing.Id; }
                 if (existing is null && roles == GlobalRole.None) throw new VaultValidationException("Välj minst en global rättighet.");
                 var grant = existing ?? new AccessGrant { TargetKind = TargetKind.System, TargetId = integrity.InstallationId,
@@ -99,11 +108,19 @@ public sealed class GlobalRoleService(VaultDbContext db, VaultIntegrity integrit
         }, ct);
     public Task<IReadOnlyList<ExclusionView>> ExclusionsAsync(Actor actor, CancellationToken ct) => integrity.RunAsync<IReadOnlyList<ExclusionView>>(async () =>
     {
-        await RequireAsync(actor, GlobalRole.AccessAdministrator, ct);
+        var fresh = await RequireAsync(actor, GlobalRole.AccessAdministrator, ct);
         var groups = await db.Groups.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
         var resources = await db.Resources.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
         var result = new List<ExclusionView>();
-        var rows=await db.Exclusions.AsNoTracking().OrderBy(x=>x.CreatedAt).ToListAsync(ct);
+        var allRows = await db.Exclusions.AsNoTracking().OrderBy(x => x.CreatedAt).ToListAsync(ct);
+        var permitted = new HashSet<(TargetKind, Guid)>();
+        var access = new AccessService(db, clock);
+        foreach (var (kind, id) in allRows.Select(x => (x.TargetKind, x.TargetId)).Distinct())
+        {
+            if (kind == TargetKind.Group ? !groups.ContainsKey(id) : !resources.ContainsKey(id)) continue;
+            if (await access.CanManageAsync(fresh, kind, id, ct)) permitted.Add((kind, id));
+        }
+        var rows = allRows.Where(row => permitted.Contains((row.TargetKind, row.TargetId)) || SelfRestorable(fresh, row)).ToList();
         var people=new Dictionary<string,DirectorySubject>(StringComparer.Ordinal);
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);budget.CancelAfter(TimeSpan.FromSeconds(5));
         foreach(var subjectId in rows.Where(x=>x.Provider==directory.ProviderId).SelectMany(x=>new[]{x.SubjectId,x.CreatedBy}).Distinct().Take(100))
@@ -169,8 +186,8 @@ public sealed class GlobalRoleService(VaultDbContext db, VaultIntegrity integrit
         if (person.Provider != provider || person.Id != subjectId || person.Kind != SubjectKind.User) throw new AccessDeniedException();
         return await audit.MutationAsync(actor,"Access.Exclude",target,correlation,async token =>
         {
-            await RequireAsync(actor,GlobalRole.AccessAdministrator,token);
-            await access.RequireAsync(await ApplyAsync(actor,token),kind,target,VaultPermission.ManageAccess,token);
+            var fresh = await RequireFreshAsync(actor, GlobalRole.AccessAdministrator, token);
+            await access.RequireAsync(fresh,kind,target,VaultPermission.ManageAccess,token);
             if(await db.Exclusions.AnyAsync(x=>x.TargetKind==kind&&x.TargetId==target&&x.Provider==provider&&x.SubjectId==subjectId,token))
                 throw new VaultConflictException("Ett uttryckligt undantag finns redan för personen och destinationen.");
             var row=new AccessExclusion{TargetKind=kind,TargetId=target,Provider=provider,SubjectId=subjectId,
@@ -184,14 +201,15 @@ public sealed class GlobalRoleService(VaultDbContext db, VaultIntegrity integrit
         var row=await db.Exclusions.SingleOrDefaultAsync(x=>x.Id==id,ct)??throw new AccessDeniedException();
         await audit.MutationAsync(actor,"Access.Restore",row.TargetId,correlation,async token=>
         {
-            var fresh=await ApplyAsync(actor,token);
-            await RequireAsync(fresh,GlobalRole.AccessAdministrator,token);
-            var selfRestoration=fresh.IsGlobalAdministrator&&row.Provider==fresh.Provider&&row.SubjectId==fresh.SubjectId;
-            if(!selfRestoration)await new AccessService(db,clock).RequireAsync(fresh,row.TargetKind,row.TargetId,VaultPermission.ManageAccess,token);
+            var fresh = await RequireFreshAsync(actor, GlobalRole.AccessAdministrator, token);
+            if(!SelfRestorable(fresh, row))await new AccessService(db,clock).RequireAsync(fresh,row.TargetKind,row.TargetId,VaultPermission.ManageAccess,token);
             if(row.Revision!=revision)throw new VaultConflictException("Posten har ändrats. Ladda om före nytt försök.");
             db.Exclusions.Remove(row);return true;
         },ct,System.Text.Json.JsonSerializer.Serialize(new{row.Id,row.Provider,row.SubjectId,row.TargetKind,row.TargetId,row.Revision}));
     },ct);
+
+    private static bool SelfRestorable(Actor actor, AccessExclusion row) =>
+        actor.IsGlobalAdministrator && row.Provider == actor.Provider && row.SubjectId == actor.SubjectId;
 
     // Only the operator-authorized setup path calls this method. There is no
     // first-login endpoint; concurrent/partial retries cannot claim another user.

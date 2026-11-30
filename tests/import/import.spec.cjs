@@ -22,6 +22,10 @@ test('initial file-picker blur still allows reading a selected CSV',async({page}
     await page.goto('/');
     await page.getByRole('button',{name:'Importera lösenord',exact:true}).click();
     await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    const picker = page.getByLabel('CSV-fil (obligatoriskt)',{exact:true});
+    await picker.setInputFiles({name:'first.csv',mimeType:'text/csv',buffer:Buffer.from('title,password\nFirst,synthetic')});
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    expect(await picker.evaluate(input => input.files.length)).toBe(0);
     await file(page,'title,password\nFile picker test,synthetic');
     await expect(page.getByRole('heading',{name:'Import · Mappa kolumner',exact:true})).toBeVisible();
 });
@@ -76,6 +80,7 @@ test('old import completion cannot replace a new session or disable its secret c
     await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
     await expect(page.locator('#dialog-error')).toHaveText('Importdata har tömts. Välj filen igen.');
     await expect(page.getByRole('button',{name:'Starta import',exact:true})).toBeDisabled();
+    await expect(page.locator('#dialog-content')).not.toContainText('New session');
     expect(batches).toBe(1);
 });
 test('real audited hierarchy import creates two levels, reuses groups on retry and never overwrites duplicate titles',async({page})=>{

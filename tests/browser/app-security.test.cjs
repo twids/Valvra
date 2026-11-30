@@ -36,7 +36,7 @@ function harness(audit = null) {
             if(!options.body)return {ok:true,status:200,json:async()=>[]};
             writes.push({path,body:JSON.parse(options.body)});return{ok:true,status:204};}};
     let source=fs.readFileSync('src/Valvra.Web/wwwroot/js/app.js','utf8').split('\n').filter(x=>!x.includes('safely(async () => { await i18n.ready;')).join('\n');
-    source=source.replace(/\}\)\(\);\s*$/,'globalThis.unit = { state, secretDialog, licenseDialog, licenseRecycleDialog, revealLicense, revealSecret, copySecret, closeDialog, auditPage, auditScopeLabel, resourcePage, groupsPage, contentSearchDialog, resourceCards, resourcesPage }; })();');
+    source=source.replace(/\}\)\(\);\s*$/,'globalThis.unit = { grantValidity, contentHitRow, state, secretDialog, licenseDialog, licenseRecycleDialog, revealLicense, revealSecret, copySecret, closeDialog, auditPage, auditScopeLabel, resourcePage, groupsPage, contentSearchDialog, resourceCards, resourcesPage }; })();');
     vm.runInNewContext(source,context);
     context.unit.state.session={csrfToken:'synthetic-token'}; context.unit.state.resource={id:'resource',permissions:7};context.unit.state.view='groups';
     return{context,elements,handlers,writes,complete,advance:ms=>now+=ms,ui:context.unit,license:{id:'license',product:'Product',vendor:'Vendor',purchaseReference:'ref',seats:2,revision:1}};
@@ -111,6 +111,7 @@ test('vault search offers matching resources and accounts using one metadata req
     const body=h.elements.get('dialog-content');
     body.querySelector('input').value='Data';
     await h.elements.get('dialog-form').onsubmit({preventDefault(){}});
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(body.querySelector('a').href,'/resources/db');
     assert.ok(body.querySelectorAll('button').some(button=>button.textContent==='Database reader'));
     assert.deepEqual(calls,[['/api/content/search',{query:'Data'}]]);
@@ -208,6 +209,55 @@ test('a late response cannot replace a newer dialog',async()=>{
     assert.equal(h.elements.get('dialog-title').textContent,'Ändra licens');
     assert.ok(h.elements.get('dialog-content').querySelectorAll('input,textarea').every(x=>x.value!=='synthetic-late-key'));
 });
+test('browser history cache discards secret drafts and reloads the authenticated page on return', () => {
+    const h = harness();
+    h.ui.licenseDialog(h.license);
+    const content = h.elements.get('dialog-content'), mode = content.querySelector('select');
+    mode.value = '1'; mode.events.change();
+    const key = content.querySelectorAll('input').find(input => input.type === 'password');
+    key.value = 'synthetic-draft';
+    h.context.document.documentElement = {};
+    let reloads = 0;
+    h.context.window.location = {reload: () => reloads++};
+    h.handlers.get('pagehide')({persisted:true});
+    assert.equal(key.value, '');
+    assert.equal(h.elements.get('dialog').open, false);
+    assert.equal(h.context.document.documentElement.hidden, true);
+    h.handlers.get('pageshow')({persisted:false});
+    assert.equal(reloads, 0);
+    h.handlers.get('pageshow')({persisted:true});
+    assert.equal(reloads, 1);
+});
+test('vault requests stay on the original API endpoint', async () => {
+    const h = harness();
+    let request;
+    h.context.fetch = async (url, options) => {
+        request = {url, options};
+        return {ok:true,status:200,json:async () => ({password:'synthetic-password'})};
+    };
+    await h.ui.copySecret({id:'account'});
+    assert.equal(request.url, '/api/secrets/account/reveal');
+    assert.equal(request.options.mode, 'same-origin');
+    assert.equal(request.options.redirect, 'error');
+});
+
+test('finishing an audit export after leaving the page does not start a download', async () => {
+    const h = harness({events:[]});
+    await h.ui.auditPage();
+    const button = h.elements.get('content').querySelectorAll('button').find(element => element.textContent === 'Exportera denna sida');
+    let startRead, finishRead;
+    const started = new Promise(resolve => startRead = resolve);
+    const reading = new Promise(resolve => finishRead = resolve);
+    let urls = 0;
+    h.context.URL = {createObjectURL:() => { urls++; return 'blob:synthetic'; }};
+    h.context.fetch = async () => ({ok:true,status:200,headers:{get:() => 'application/json'},blob:() => {startRead();return reading;}});
+    const pending = button.events.click();
+    await started;
+    h.handlers.get('pagehide')({persisted:false});
+    finishRead(new Blob(['[]']));
+    await pending;
+    assert.equal(urls, 0);
+});
 
 test('audit rendering survives malformed scopes and hides unverified metadata',async()=>{
     const event={timestamp:'2026-10-05T10:00:00Z',actorId:'user',action:'Audit.InvalidPayload',outcome:'InvalidSignature',scope:{resourceName:'Untrusted name',groupPath:null}};
@@ -267,4 +317,23 @@ test('editing a title preserves an existing profile absent from the available li
     await h.elements.get('dialog-form').onsubmit({preventDefault() {}});
     assert.equal(h.writes[0].body.ldapProfileId, 'previous');
     assert.equal(h.writes[0].body.payload, null);
+});
+
+test('grant validity includes an open-ended future start and distinguishes active and expired access', () => {
+    const {ui} = harness();
+    const start = '2026-03-01T00:00:00Z', end = '2026-04-01T00:00:00Z';
+    assert.match(ui.grantValidity({startsAt:start}, Date.parse(start)-1), /Schemalagd.*start/);
+    assert.match(ui.grantValidity({startsAt:start, expiresAt:end}, Date.parse(start)), /Aktiv/);
+    assert.match(ui.grantValidity({expiresAt:end}, Date.parse(end)), /Utgången/);
+});
+test('direct copy is available only for identified accounts on readable resources', () => {
+    const {ui} = harness();
+    const resource = {id:'r',name:'Database',permissions:1};
+    const hit = {kind:'account',id:'s',resourceId:'r',title:'Example'};
+    const copyAction = item => ui.contentHitRow(item, resource, new Map()).at(-1);
+    assert.equal(copyAction(hit), '');
+    resource.permissions = 3;
+    assert.equal(copyAction(hit).tag, 'button');
+    assert.equal(copyAction({...hit,kind:'license'}), '');
+    assert.equal(copyAction({...hit,id:null}), '');
 });

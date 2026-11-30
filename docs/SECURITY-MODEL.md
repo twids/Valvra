@@ -12,7 +12,7 @@ Loss of focus also clears sensitive edit fields. Ordinary form information is re
 
 ## Integrity against a database attacker
 
-GCM protects ciphertext but cannot, by itself, protect which users are granted access to which resources. The service therefore verifies the entire vault state before permission decisions and operations. The checkpoint contains the installation ID, generation and a SHA-256 hash of all ten domain tables, including owners, permissions, versions and the audit outbox. It is signed with a third, separate RSA-PSS certificate and stored with DPAPI protection in `App_Data` under a restricted NTFS ACL.
+GCM protects ciphertext but cannot, by itself, protect which users are granted access to which resources. The service therefore verifies the entire vault state before permission decisions and operations. The checkpoint contains the installation ID, generation and a SHA-256 hash of the eleven domain tables, including owners, permissions, personal exclusions, versions and the audit outbox. It is signed with a third, separate RSA-PSS certificate and stored with DPAPI protection in `App_Data` under a restricted NTFS ACL.
 
 A database identity must not have access to checkpoint files or the service's private keys. This is a prerequisite: server administrators and the service identity are trusted. Protection detects database changes, deletions, additions and restoration of older vault data; it does not prevent a database administrator from causing an outage.
 
@@ -24,7 +24,7 @@ The first implementation reads the entire state during every verification and pr
 
 ## Permissions
 
-All checks take place on the server. The AD account and group memberships are retrieved before API operations; an AD outage results in denied access. Grants are combined from the resource and its group tree. There are no explicit deny rules or broken inheritance. Read, modify, LDAP test and administrator permissions are separate. Resource owners and central access administrators are trusted and can grant themselves read permission.
+The server verifies the AD account, its expiry and its group memberships before API operations. When AD cannot verify the account, access is denied. Grants combine across the resource and its group tree. A personal exclusion takes precedence over inherited grants, ownership and global roles. This applies when resolving an import destination as well as when opening a resource. Read, modify, LDAP test and administrator permissions are separate. Resource owners and central access administrators are trusted and can grant permissions on targets they can manage.
 
 Temporary read access has exact start and end times in UTC and is checked on release. Values already released cannot be revoked. If necessary, change the password in the target system.
 
@@ -34,7 +34,7 @@ Group trees may have at most 128 levels. Both creation and moves check the depth
 
 ## Sign-in and operations
 
-Windows SSO without additional MFA is the chosen sign-in flow. It relies on protection of the domain and clients. Databases use the service identity; no user delegation to SQL occurs. The server requires HTTPS and validated database/LDAPS certificates. Enable IIS Windows Authentication and disable Anonymous Authentication.
+Windows SSO without additional MFA is the chosen sign-in flow. It relies on protection of the domain and clients. Databases use the service identity without delegation of the user's SQL credentials. The server requires HTTPS and validated database/LDAPS certificates. For direct HTTPS, both new-install paths disable anonymous authentication, enable Windows Authentication and require IIS Extended Protection before starting the website. Upgrades preserve the site's effective IIS policy. Verify channel binding when commissioning a site or reviewing an older installation. [IIS sign-in checks](../README.md#21-require-protection-for-windows-sign-in)
 
 Also follow the mandatory step [Require protection for Windows sign-in](../README.md#21-require-protection-for-windows-sign-in). The installation script and setup wizard do not yet verify this protection automatically.
 

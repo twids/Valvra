@@ -167,19 +167,25 @@
             const link=node("a",t("Resurser"),"button");link.href="/resources";body.append(link);return;
         }
         const session = ++activeSession;
-        let csv, rows = [], preview, stopped = false, busy = false, step = 0, mappingDraft={...safeDraft};
+        let file, csv, rows = [], preview, stopped = false, busy = false, step = 0, mappingDraft={...safeDraft};
         const wipe = () => {
             stopped = true;
+            if (file) file.value = "";
             csv?.rows.forEach(row => row.fill("")); csv = null;
             rows.forEach(row => { row.payload.username = row.payload.password = row.payload.notes = ""; }); rows = [];
             preview?.entries.forEach(row => { row.payload.username = row.payload.password = row.payload.notes = ""; });
+            preview = null;
             // Retain only destination IDs and user-entered configuration after clearing a file.
             delete mappingDraft.columns;delete mappingDraft.overrides;
             if (session === activeSession && document.getElementById("dialog").open && step) {
-                document.getElementById("dialog-content").dataset.importCleared = "true";
+                const content = document.getElementById("dialog-content");
+                if (content.dataset.importCleared === "true") return;
+                content.dataset.importCleared = "true";
+                content.replaceChildren();
+                document.getElementById("dialog-form").onsubmit = event => event.preventDefault();
                 document.getElementById("dialog-error").textContent = t(busy ? "Importdata har tömts. Pågående batch kan slutföras. Kontrollera destinationen före ett nytt försök." : "Importdata har tömts. Välj filen igen.");
                 document.querySelectorAll("#dialog-actions button[type=submit]").forEach(x => x.disabled = true);
-                if(!busy&&!document.getElementById("import-reselect")){const reselect=button(t("Välj filen igen"),()=>open(ctx,mappingDraft));reselect.id="import-reselect";document.getElementById("dialog-content").append(reselect);}
+                if (!busy) content.append(button(t("Välj filen igen"), () => open(ctx, mappingDraft)));
             }
         };
         function show(title, label, submit) {
@@ -330,7 +336,7 @@
         hint(body,t("Destinationen måste tillåta metadata och ändringar. Kontrollera mappningen i förhandsgranskningen innan något sparas."));
         const sample=node("details");sample.append(node("summary",t("Visa ett ofarligt CSV-exempel")),node("pre","title,password,username\nExample account,EXAMPLE-ONLY,example-user"));body.append(sample);
         let readEpoch = 0;
-        const file = field(body, t("CSV-fil"), "file", "", true); file.accept = ".csv,.tsv,text/csv,text/tab-separated-values";
+        file = field(body, t("CSV-fil"), "file", "", true); file.accept = ".csv,.tsv,text/csv,text/tab-separated-values";
         const separator = select(body, t("Avgränsare"), [["auto", t("Identifiera automatiskt")], [",", t("Komma")], [";", t("Semikolon")], ["\t", t("Tabb")]]);
         hint(body, t("UTF-8, högst 2 MiB och 1000 poster. CSV kan innehålla lösenord i klartext; hantera källfilen säkert."));
         hint(body, t("Obligatoriska kolumner: title och password. Valfria: username, notes, url, group, subgroup, resource. Kolumnerna kan mappas i nästa steg."));

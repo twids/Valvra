@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
+    <InternalsVisibleTo Include="Valvra.Tests" />
     <PackageReference Include="Serilog.Sinks.File" />
     <ProjectReference Include="../Valvra.Infrastructure/Valvra.Infrastructure.csproj" />
     <ProjectReference Include="../Valvra.Migrations.SqlServer/Valvra.Migrations.SqlServer.csproj" />
@@ -8,9 +9,16 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup><Content Include="../../deploy/audit-*.sql" Link="deploy/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="../../deploy/upgrade-*.sql" Link="deploy/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup>
     <Content Include="../../deploy/Install-Iis.ps1" Link="Install-Iis.ps1" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../deploy/ServerSetup.ps1" Link="ServerSetup.ps1" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../deploy/Upgrade.html" Link="Upgrade.html" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../README.md;../../LICENSE;../../SECURITY.md;../../CHANGELOG.md" Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../docs/*.md" Exclude="../../docs/DEMO-DEPLOYMENT.md" Link="docs/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- Both apphosts load the same assembly and SQL drivers. Setup exits before web startup. -->
+  <Target Name="PublishServerSetup" AfterTargets="Publish" Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win-'))">
+    <Copy SourceFiles="$(PublishDir)Valvra.Web.exe" DestinationFiles="$(PublishDir)Valvra.Setup.exe" />
+  </Target>
 </Project>

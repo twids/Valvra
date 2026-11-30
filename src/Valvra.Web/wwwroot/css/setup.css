@@ -2,3 +2,30 @@
 .setup-guidance{margin:16px 0 24px;padding:16px 20px;background:var(--canvas);border-left:3px solid var(--green);border-radius:4px;overflow-wrap:anywhere}.setup-guidance p{margin:0 0 8px}.setup-guidance ul{margin:0;padding-left:20px}.setup-guidance a{display:inline-block;padding:4px 0;color:var(--green);text-decoration:underline}
 .setup-error-details{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8125rem;padding:12px;background:var(--canvas);border:1px solid var(--border);border-radius:4px}
 .setup-steps li{padding:0;min-width:125px}.setup-steps button{font:inherit;color:inherit;background:transparent;border:0;padding:12px 8px;width:100%;text-align:left;cursor:pointer}.setup-steps button:focus-visible{outline:2px solid var(--green);outline-offset:3px}.connection-panel summary{cursor:pointer;font-weight:600;padding:4px 0}.connection-panel[open] summary{margin-bottom:16px}.setup-review dl{margin-bottom:0}.setup-review dt{font-size:.8125rem;color:var(--muted);margin-top:12px}.setup-review dd{margin:4px 0;overflow-wrap:anywhere}.setup-review .button{white-space:normal;text-align:left}.setup-fields-section fieldset{min-width:0}.setup-check .button{margin-top:8px;white-space:normal}
+.setup-navigation { align-items: center; flex-wrap: wrap; gap: 8px; }
+.upgrade-steps { margin: 0 0 24px; padding-left: 2.25rem; }
+.upgrade-steps > li { padding: 16px 20px; margin: 0 0 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--white); }
+.upgrade-steps > li::marker { font-weight: 700; color: var(--green); }
+.upgrade-steps h2 { margin-top: 0; }
+.upgrade-guide p { max-width: 74ch; }
+.upgrade-guide code { overflow-wrap: anywhere; }
+.upgrade-steps select { max-width: 100%; }
+.upgrade-path { padding: 2px 14px; border-left: 3px solid var(--green); background: var(--canvas); }
+.package-check { margin-block: 16px; }
+.package-check summary { cursor: pointer; color: var(--green); font-weight: 600; padding-block: 6px; }
+.package-check form { max-width: 48ch; }
+.package-check input, .package-check textarea, #upgrade-method { max-width: 100%; min-width: 0; }
+.package-check input, .package-check textarea { width: 100%; }
+#package-result:empty { margin: 0; }
+@media (max-width: 650px) {
+    .upgrade-steps { padding-left: 1.5rem; }
+    .upgrade-steps > li { padding: 12px; }
+    .setup-navigation .hint { order: -1; flex-basis: 100%; text-align: center; }
+}
+@media print {
+    .upgrade-guide { color: black; max-width: none; margin: 0; padding: 0; }
+    .upgrade-guide .setup-header, #print-upgrade, .upgrade-back, .package-check { display: none; }
+    .upgrade-guide .setup-intro { padding: 0; }
+    .upgrade-steps > li { break-inside: avoid; }
+    .upgrade-guide select { appearance: none; border: 0; padding: 0; }
+}

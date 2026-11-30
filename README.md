@@ -8,6 +8,14 @@ The interface and installation wizard are available in **Swedish and English**. 
 
 ## Installation – Windows and IIS
 
+**Packages containing `Valvra.Setup.exe`** support guided installation and in-place upgrades. Extract the complete ZIP to a local staging folder on the IIS server. Start `Valvra.Setup.exe` as a Windows account with local IIS administration and database provisioning rights. The console shows the active account, target and pending changes before asking for confirmation. The server requires the .NET 10 Hosting Bundle.
+
+- **Install** prepares the vault and audit databases, grants the IIS service account its runtime permissions and installs the HTTPS site. Enter the one-time code at `/setup` and choose **Load saved draft** to load the databases and certificate thumbprints. Complete the directory and administrator checks with your individual AD account.
+- **Plan an upgrade** by running `.\Valvra.Setup.exe plan` in the extracted target package. Select the IIS site to see its installed build, the package build and any pending vault migrations while it is running.
+- **Apply the upgrade** with `.\Valvra.Setup.exe upgrade` from the same package. Setup checks the target again, stops the dedicated pool and waits for its workers. Confirm the coordinated backup when prompted. Setup migrates the vault, grants the runtime account access to mapped vault tables, installs the program files and restores the previous pool state. A failed upgrade after downtime can be retried from the same package or recovered from backup. [Database account requirements](docs/DATABASES.md#server-setup-account)
+
+**Upgrading an existing site?** Open `Upgrade.html` in the extracted target package for the upgrade from 1.3.0 to the build with global content roles. The offline guide links to the packaged SQL scripts and [upgrade procedure](docs/GLOBAL-ROLES-UPGRADE.md). For the released 1.3.0 package itself, follow the [1.3.0 upgrade checklist](docs/OPERATIONS.md#update-to-130). In builds with the web guide, open **Administration → About Valvra → Open upgrade guide** to check the ZIP file and prepare a printable plan. A fresh installation starts below.
+
 ### 1. Prepare the server
 
 - A domain-joined Windows Server with IIS, **Windows Authentication** and an up-to-date [.NET 10 Hosting Bundle](https://dotnet.microsoft.com/download/dotnet/10.0).
@@ -44,7 +52,7 @@ The script installs a new IIS website, sets file permissions, creates three sepa
 
 ### 2.1. Require protection for Windows sign-in
 
-**Required before setup and production use:** the current `Install-Iis.ps1` enables Windows Authentication but does not set Extended Protection. Configure this manually. HTTPS alone does not prevent an attacker from relaying Windows authentication.
+For direct HTTPS to IIS, both the setup executable and a manual `Install-Iis.ps1` installation configure **Extended Protection: Required** before starting the new website. Verify the setting and Windows sign-in before setup and production use. Upgrades preserve the existing IIS policy. Check previously installed sites using the steps below.
 
 For the documented installation with HTTPS directly to IIS:
 

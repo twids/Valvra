@@ -1,4 +1,5 @@
 using System.Net;using System.Net.Http.Json;using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Valvra.Core;using Valvra.Infrastructure.Auditing;using Valvra.Web;using Valvra.Web.Administration;using Xunit;
 namespace Valvra.Tests;
 public sealed class AuditSnapshotTests{
@@ -39,5 +40,19 @@ public sealed class AuditSnapshotTests{
  [Fact]public async Task SnapshotExportFailsClosedIfAuditAcknowledgementFails(){
   await using var host=new TestWebHost();using var client=host.Client("user");using var first=await client.GetAsync("/api/audit");first.EnsureSuccessStatusCode();var token=first.Headers.GetValues("X-Valvra-Audit-Snapshot").Single();host.Transport.Fail=true;
   Assert.Equal(HttpStatusCode.ServiceUnavailable,(await client.GetAsync($"/api/audit/export?snapshotId={token}")).StatusCode);
+ }
+ [Fact]
+ public async Task ExportChecksAccountStatusAgainAfterTheAuditReceipt()
+ {
+     await using var host = new TestWebHost();
+     using var client = host.Client("user");
+     using var page = await client.GetAsync("/api/audit");
+     page.EnsureSuccessStatusCode();
+     var snapshot = page.Headers.GetValues("X-Valvra-Audit-Snapshot").Single();
+     var directory = Assert.IsType<FakeDirectory>(host.Services.GetRequiredService<IDirectoryProvider>());
+     host.Transport.AfterSend = () => directory.IsEnabled = false;
+     using var export = await client.GetAsync($"/api/audit/export?snapshotId={snapshot}");
+     Assert.Equal(HttpStatusCode.Forbidden, export.StatusCode);
+     Assert.Null(export.Content.Headers.ContentDisposition);
  }
 }

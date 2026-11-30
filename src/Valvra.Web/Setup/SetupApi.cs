@@ -7,11 +7,12 @@ namespace Valvra.Web.Setup;
 public static class SetupApi
 {
     private static readonly SemaphoreSlim SetupLock = new(1, 1);
-    public static void MapSetupApi(this WebApplication app)
+    public static void MapSetupApi(this WebApplication app, bool installedAtStartup)
     {
         var group = app.MapGroup("/api/setup").RequireAuthorization();
         group.MapGet("/status", (SetupConfigurationStore store, IAntiforgery csrf, HttpContext context) =>
-            Results.Ok(new { installed = store.HasSettings, canConfigure = store.CanConfigure, csrfToken = csrf.GetAndStoreTokens(context).RequestToken }));
+            Results.Ok(new { installed = store.HasSettings, canConfigure = store.CanConfigure, restartRequired = store.HasSettings && !installedAtStartup,
+                version = BuildInformation.Version, csrfToken = csrf.GetAndStoreTokens(context).RequestToken }));
         group.MapPost("/draft/load", async (SetupConfigurationStore store, HttpContext context) =>
         {
             RequireToken(store, context);
