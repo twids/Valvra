@@ -112,6 +112,7 @@ public sealed class AuditReaderSecurityTests
         using var data = new StringColumnReader(table.CreateDataReader()); var rows = await Reader(signer).ReadRowsAsync(data, default);
         var invalid = Assert.Single(rows, x => !x.SignatureValid);
         Assert.Equal("Audit.InvalidPayload", invalid.Event.Action); Assert.Null(invalid.Event.Scope);
+        Assert.Empty(invalid.PayloadHash); Assert.Empty(invalid.SigningKeyId);
         Assert.Equal(signed.Event.Id, invalid.Event.Id); Assert.Single(rows, x => x.SignatureValid);
         Assert.Equal(1, AuditReader.BuildTargets(rows).InvalidEventCount);
         Assert.Contains(AuditReader.SelectPage(rows, new(null, null, "different-actor", null, null, ResourceId: Guid.NewGuid())), x => !x.SignatureValid);

@@ -12,7 +12,13 @@ public sealed class CurrentActor(IIdentityProvider identity, IDirectoryProvider 
     {
         if (actor is not null) return actor;
         var sid = identity.GetSubjectId(context.User) ?? throw new AccessDeniedException();
-        try { actor = await directory.ResolveAsync(sid, context.RequestAborted); }
+        Actor resolved;
+        try
+        {
+            resolved = await directory.ResolveAsync(sid, context.RequestAborted);
+            if (!resolved.IsEnabled || resolved.Provider != identity.ProviderId
+                || resolved.Provider != directory.ProviderId || resolved.SubjectId != sid) throw new AccessDeniedException();
+        }
         catch (Exception ex) when (ex is AccessDeniedException or VaultUnavailableException)
         {
             var rejected = new Actor(identity.ProviderId, sid, sid, new HashSet<string>(), false, false, false);
@@ -20,9 +26,7 @@ public sealed class CurrentActor(IIdentityProvider identity, IDirectoryProvider 
                 context.TraceIdentifier, context.RequestAborted);
             throw;
         }
-        if (!actor.IsEnabled) throw new AccessDeniedException();
-        if (actor.Provider != identity.ProviderId || actor.Provider != directory.ProviderId || actor.SubjectId != sid) throw new AccessDeniedException();
-        actor = await globals.ApplyAsync(actor, context.RequestAborted);
+        actor = await globals.ApplyAsync(resolved, context.RequestAborted);
         return actor;
     }
 

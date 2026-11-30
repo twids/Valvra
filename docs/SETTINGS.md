@@ -10,7 +10,9 @@ The footer and About show the running assembly version; About also shows build m
 
 ## Directory connection
 
-The system administrator can change the server, lookup base, user search base and security group search base. **Advanced connection** contains the LDAPS port and timeout. A trusted TLS certificate is required; certificate validation cannot be disabled. The connection uses the service's Windows identity and stores no LDAP password.
+The system administrator can change the lookup base, user search base, security group search base and timeout directly. Testing and saving use the service's Windows identity over LDAPS with certificate validation. The currently configured server and port work immediately.
+
+To switch domain controllers or change the LDAPS port, the IIS operator first approves the exact DNS name and port. Set the application pool environment variable `DirectoryTrust__AdditionalEndpoints__0` to a value such as `dc02.example.se:636` and recycle the pool. Number additional entries from 1 upwards. Include both controllers if administrators should be able to switch back. In **Directory**, enter the approved name and port, test the connection, then save. This list controls changes to the saved endpoint. Removing an entry leaves an already active connection in place.
 
 AD lookups and approved LDAP credential tests use Negotiate authentication over LDAPS. TLS supplies transport integrity and confidentiality; SASL signing/sealing options are not applied to the SSL session because Windows rejects that combination.
 
@@ -21,6 +23,8 @@ AD lookups and approved LDAP credential tests use Negotiate authentication over 
 | Security group search base (`GroupSearchBaseDn`) | Searching for and validating security groups for resource permissions. Example: `OU=Groups,DC=example,DC=se`. Distribution groups are excluded. |
 
 An empty user/group base uses the lookup base. Both must be within it. Restricting the group search base limits which groups can be selected; it does not remove memberships or previous resource permissions. Revoke such grants separately.
+
+For sign-in, person searches and assignments, the service identity must be able to read `accountExpires` on the domain controller. Valvra checks the account expiry even for an existing Windows session. A missing or unreadable expiry prevents the account from being used. AD represents a non-expiring account with either zero or the maximum signed 64-bit value. [Microsoft's accountExpires reference](https://learn.microsoft.com/en-us/windows/win32/adschema/a-accountexpires)
 
 **Test connection** verifies your active account with the same provider and stable ID and shows up to five accounts/groups for the chosen search text. **Save settings** repeats the test and saves only after it succeeds. Failed tests leave saved configuration untouched. Drafts remain in page memory, including during language changes or loss of focus; reloading discards the draft. If a version conflict occurs, load the saved settings and make the change again.
 

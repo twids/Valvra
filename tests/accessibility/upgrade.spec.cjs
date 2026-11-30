@@ -1,0 +1,92 @@
+const {test, expect} = require('@playwright/test');
+const {createHash} = require('node:crypto');
+const AxeBuilder = require('@axe-core/playwright').default;
+
+test('existing installations lead to the upgrade guide without opening configuration', async ({page}) => {
+    let canConfigure = false;
+    await page.route('**/api/setup/status', route => route.fulfill({json:{installed:true,version:'1.3.0',canConfigure}}));
+    await page.goto('/setup');
+    await expect(page.getByRole('heading', {name:'Valvra är installerat'})).toBeVisible();
+    await expect(page.getByText('Körande version: 1.3.0')).toBeVisible();
+    await expect(page.getByRole('button', {name:'Ändra befintlig konfiguration'})).toHaveCount(0);
+    await expect(page.locator('#setup-code')).toBeHidden();
+    await page.getByRole('link', {name:'Öppna uppgraderingsguiden'}).click();
+    await expect(page).toHaveURL(/\/setup\/upgrade$/);
+    await page.goBack();
+    canConfigure = true;
+    await page.reload();
+    await expect(page.locator('#setup-code')).toBeHidden();
+    await page.getByRole('button', {name:'Ändra befintlig konfiguration'}).click();
+    await expect(page.locator('#setup-code')).toBeVisible();
+    await expect(page.getByRole('heading', {name:'Webbplats och installationskod'})).toBeFocused();
+});
+
+test('saved installation awaiting restart keeps its own next step after a reload', async ({page}) => {
+    await page.route('**/api/setup/status', route => route.fulfill({json:{installed:true,restartRequired:true,canConfigure:false}}));
+    await page.goto('/setup');
+    await expect(page.getByRole('heading', {name:'Installationen är sparad'})).toBeVisible();
+    await expect(page.getByText(/Starta om Valvras IIS-applikationspool/)).toBeVisible();
+    await expect(page.locator('#installed-actions')).toBeHidden();
+});
+
+test('administrator can select and print provider-specific offline steps in either language', async ({page}) => {
+    await page.setViewportSize({width:320,height:800});
+    await page.goto('/settings/about');
+    await page.getByRole('link', {name:'Öppna uppgraderingsguiden'}).click();
+    const path = page.locator('#upgrade-path');
+    const sqlServer = page.getByText('deploy/upgrade-access-exclusions-sqlserver.sql', {exact:true});
+    const postgres = page.getByText('deploy/upgrade-access-exclusions-postgresql.sql', {exact:true});
+    await expect(page.getByText('.\\Valvra.Setup.exe plan',{exact:true})).toBeVisible();
+    await expect(path).toBeHidden();
+    await page.getByLabel('Hur ska webbplatsen uppgraderas?').selectOption('manual');
+    await path.selectOption('sqlserver');
+    await expect(sqlServer).toBeVisible();
+    await expect(postgres).toBeHidden();
+    await page.getByLabel('Språk').selectOption('en');
+    await expect(page.getByRole('heading', {name:'Upgrade Valvra'})).toBeVisible();
+    await expect(path).toHaveValue('sqlserver');
+    await path.selectOption('postgres');
+    await expect(postgres).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    const audit = await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze();
+    expect(audit.violations.map(item => item.id)).toEqual([]);
+    await page.emulateMedia({media:'print'});
+    await expect(postgres).toBeVisible();
+    await expect(sqlServer).toBeHidden();
+    await expect(page.getByRole('button', {name:'Print or save as PDF'})).toBeHidden();
+    await page.emulateMedia({media:'screen'});
+    await path.selectOption('files');
+    await expect(postgres).toBeHidden();
+    await expect(page.getByText(/Proceed to file replacement/)).toBeVisible();
+    await page.getByLabel('How will you upgrade the site?').selectOption('guided');
+    await page.emulateMedia({media:'print'});
+    await expect(page.getByText('.\\Valvra.Setup.exe upgrade',{exact:true})).toBeVisible();
+    await expect(page.getByText(/Proceed to file replacement/)).toBeHidden();
+});
+
+test('package check compares the entire digest locally and clears an obsolete match', async ({page}) => {
+    const writes = [];
+    page.on('request', request => {if (request.method() !== 'GET') writes.push(request.url());});
+    await page.goto('/setup/upgrade');
+    await page.getByText('Kontrollera paketet i webbläsaren').click();
+    const buffer = Buffer.from('syntetiskt paket');
+    await page.getByLabel('Målpaketets ZIP-fil').setInputFiles({name:'Valvra.zip',mimeType:'application/zip',buffer});
+    const input = page.getByLabel('Publicerad SHA-256');
+    const submit = page.getByRole('button', {name:'Jämför kontrollsummor'});
+    await input.fill(createHash('sha256').update(buffer).digest('hex').toUpperCase());
+    await submit.click();
+    await expect(page.getByRole('status')).toHaveText('Kontrollsumman stämmer för Valvra.zip.');
+    await input.fill('0'.repeat(64));
+    await expect(page.getByRole('status')).toBeEmpty();
+    await submit.click();
+    await expect(page.getByRole('status')).toContainText('Kontrollsumman avviker');
+    const checksum = createHash('sha256').update(buffer).digest('hex');
+    await input.fill('0'.repeat(64) + '  Another.zip\n' + checksum + ' *Valvra.zip');
+    await submit.click();
+    await expect(page.getByRole('status')).toHaveText('Kontrollsumman stämmer för Valvra.zip.');
+    await input.fill(checksum + '  Another.zip');
+    await submit.click();
+    await expect(input).toHaveAttribute('aria-invalid','true');
+    await expect(page.getByRole('status')).toContainText('Valvra.zip');
+    expect(writes).toEqual([]);
+});

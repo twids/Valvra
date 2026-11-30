@@ -1,0 +1,99 @@
+@page "/setup/upgrade"
+@using System.Globalization
+@using Valvra.Web
+@inject Valvra.Web.Localization.UiText Text
+@{ Layout = null; }
+<!doctype html>
+<html lang="@CultureInfo.CurrentUICulture.TwoLetterISOLanguageName">
+<head>
+    <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-i18n="Uppgradera Valvra">@Text.Get("Uppgradera Valvra")</title>
+    <link rel="stylesheet" href="/css/site.css" /><link rel="stylesheet" href="/css/setup.css" />
+    <script defer src="/js/i18n.js"></script><script defer src="/js/upgrade.js"></script>
+</head>
+<body>
+<main class="setup-shell upgrade-guide">
+    <header class="setup-header">
+        <a class="brand" href="/" aria-label="Valvra"><span class="brand-mark">V</span>valvra<span class="brand-dot">.</span></a>
+        <div class="language-control"><label for="language-select" data-i18n="Språk">@Text.Get("Språk")</label><select id="language-select" data-language-picker><option value="sv" lang="sv">Svenska</option><option value="en" lang="en">English</option></select></div>
+    </header>
+    <div class="setup-intro">
+        <h1 data-i18n="Uppgradera Valvra">@Text.Get("Uppgradera Valvra")</h1>
+        <p><span data-i18n="Körande version">@Text.Get("Körande version")</span> <strong>@BuildInformation.Version</strong> · <code>@BuildInformation.Build</code></p>
+        <p data-i18n="För uppgradering på samma IIS-server. Ha det uppackade målpaketet till hands och spara guiden innan du stoppar webbplatsen.">@Text.Get("För uppgradering på samma IIS-server. Ha det uppackade målpaketet till hands och spara guiden innan du stoppar webbplatsen.")</p>
+        <label for="upgrade-method" data-i18n="Hur ska webbplatsen uppgraderas?">@Text.Get("Hur ska webbplatsen uppgraderas?")</label>
+        <select id="upgrade-method">
+            <option value="guided" data-i18n="Med Valvra.Setup.exe i målpaketet">@Text.Get("Med Valvra.Setup.exe i målpaketet")</option>
+            <option value="manual" data-i18n="Manuell uppgradering">@Text.Get("Manuell uppgradering")</option>
+        </select>
+        <button type="button" id="print-upgrade" class="button" data-i18n="Skriv ut eller spara som PDF">@Text.Get("Skriv ut eller spara som PDF")</button>
+    </div>
+    <ol class="upgrade-steps">
+        <li>
+            <h2 data-i18n="Förbered målpaketet">@Text.Get("Förbered målpaketet")</h2>
+            <p data-i18n="Jämför ZIP-filens SHA-256 med den publicerade kontrollsumman. Packa upp utanför webbplatsen. Anteckna IIS-sökväg, applikationspool, tjänstekonto och byggversion inför återställning.">@Text.Get("Jämför ZIP-filens SHA-256 med den publicerade kontrollsumman. Packa upp utanför webbplatsen. Anteckna IIS-sökväg, applikationspool, tjänstekonto och byggversion inför återställning.")</p>
+            <details class="package-check">
+                <summary data-i18n="Kontrollera paketet i webbläsaren">@Text.Get("Kontrollera paketet i webbläsaren")</summary>
+                <form id="package-check">
+                    <p class="hint" id="checksum-hint" data-i18n="Filen läses lokalt. Klistra in kontrollsumman eller innehållet i utgåvans SHA256SUMS.txt. Filnamnet används för att hitta rätt rad.">@Text.Get("Filen läses lokalt. Klistra in kontrollsumman eller innehållet i utgåvans SHA256SUMS.txt. Filnamnet används för att hitta rätt rad.")</p>
+                    <label for="package-file" data-i18n="Målpaketets ZIP-fil">@Text.Get("Målpaketets ZIP-fil")</label>
+                    <input type="file" id="package-file" accept=".zip" required />
+                    <label for="package-hash" data-i18n="Publicerad SHA-256">@Text.Get("Publicerad SHA-256")</label>
+                    <textarea id="package-hash" rows="3" required spellcheck="false" autocomplete="off" aria-describedby="checksum-hint package-result"></textarea>
+                    <button class="button" type="submit" data-i18n="Jämför kontrollsummor">@Text.Get("Jämför kontrollsummor")</button>
+                </form>
+            </details>
+            <p id="package-result" role="status"></p>
+            <div data-method="manual" hidden>
+            <label for="upgrade-path" data-i18n="Vilket databassteg anger målpaketets CHANGELOG.md?">@Text.Get("Vilket databassteg anger målpaketets CHANGELOG.md?")</label>
+            <select id="upgrade-path">
+                <option value="" data-i18n="Välj uppgraderingsväg">@Text.Get("Välj uppgraderingsväg")</option>
+                <option value="files" data-i18n="Ingen schemaändring">@Text.Get("Ingen schemaändring")</option>
+                <option value="sqlserver" data-i18n="Från 1.3.0 till AccessExclusions · SQL Server">@Text.Get("Från 1.3.0 till AccessExclusions · SQL Server")</option>
+                <option value="postgres" data-i18n="Från 1.3.0 till AccessExclusions · PostgreSQL">@Text.Get("Från 1.3.0 till AccessExclusions · PostgreSQL")</option>
+                <option value="other" data-i18n="Annan migrering">@Text.Get("Annan migrering")</option>
+            </select>
+            </div>
+        </li>
+        <li data-method="guided">
+            <h2 data-i18n="Granska planen före driftstopp">@Text.Get("Granska planen före driftstopp")</h2>
+            <p data-i18n="Kör kommandot från målpaketets mapp på IIS-servern med ditt Windows-konto för IIS- och databasunderhåll. Välj webbplats och jämför installerad byggversion, paketets byggversion och planerade migreringar. Webbplatsen kan användas under kontrollen.">@Text.Get("Kör kommandot från målpaketets mapp på IIS-servern med ditt Windows-konto för IIS- och databasunderhåll. Välj webbplats och jämför installerad byggversion, paketets byggversion och planerade migreringar. Webbplatsen kan användas under kontrollen.")</p>
+            <code>.\Valvra.Setup.exe plan</code>
+            <p data-i18n="Kontrollera det visade servernamnet, valvdatabasen och driftkontot innan du ansluter. Kontrollera eventuell SQL-aliasmappning på IIS-servern. Svara J för att ansluta med certifikatkontroll eller tryck Retur för att avbryta. Om driftkontot har ett SQL-certifikatundantag gäller det för underhållskontot endast om du skriver LITA för denna körning.">@Text.Get("Kontrollera det visade servernamnet, valvdatabasen och driftkontot innan du ansluter. Kontrollera eventuell SQL-aliasmappning på IIS-servern. Svara J för att ansluta med certifikatkontroll eller tryck Retur för att avbryta. Om driftkontot har ett SQL-certifikatundantag gäller det för underhållskontot endast om du skriver LITA för denna körning.")</p>
+        </li>
+        <li data-method="guided">
+            <h2 data-i18n="Genomför uppgraderingen">@Text.Get("Genomför uppgraderingen")</h2>
+            <p data-i18n="Kör kommandot i samma paketmapp. Kontrollera målet på nytt och bekräfta driftstoppet. När poolen har stoppats, ta den samordnade säkerhetskopian enligt uppmaningen. Bekräfta sedan migrering och filbyte.">@Text.Get("Kör kommandot i samma paketmapp. Kontrollera målet på nytt och bekräfta driftstoppet. När poolen har stoppats, ta den samordnade säkerhetskopian enligt uppmaningen. Bekräfta sedan migrering och filbyte.")</p>
+            <code>.\Valvra.Setup.exe upgrade</code>
+        </li>
+        <li data-method="manual" hidden>
+            <h2 data-i18n="Stoppa skrivningar och ta backup">@Text.Get("Stoppa skrivningar och ta backup")</h2>
+            <p data-i18n="Stoppa operatörskommandon och applikationspoolen. Vänta tills arbetsprocessen har avslutats. Säkerhetskopiera valvdatabasen och hela App_Data tillsammans, inklusive integritetskontrollpunkten.">@Text.Get("Stoppa operatörskommandon och applikationspoolen. Vänta tills arbetsprocessen har avslutats. Säkerhetskopiera valvdatabasen och hela App_Data tillsammans, inklusive integritetskontrollpunkten.")</p>
+            <p data-i18n="Ta separat backup av auditdatabasen. Säkra webbplatsfiler, lokala inställningar, certifikat med nycklar och Windows-maskinens DPAPI-återställning. Kontrollera att kopiorna kan återläsas.">@Text.Get("Ta separat backup av auditdatabasen. Säkra webbplatsfiler, lokala inställningar, certifikat med nycklar och Windows-maskinens DPAPI-återställning. Kontrollera att kopiorna kan återläsas.")</p>
+            <p class="hint" data-i18n="Använder tjänsten VALVRA_CONFIG_DIR ska även den katalogen och dess kontrollpunkt ingå i backupen och bevaras vid filbytet.">@Text.Get("Använder tjänsten VALVRA_CONFIG_DIR ska även den katalogen och dess kontrollpunkt ingå i backupen och bevaras vid filbytet.")</p>
+        </li>
+        <li data-method="manual" hidden>
+            <h2 data-i18n="Uppdatera databasen och programfilerna">@Text.Get("Uppdatera databasen och programfilerna")</h2>
+            <div class="upgrade-path" aria-live="polite">
+                <p data-path="" data-i18n="Välj uppgraderingsväg i steg 1 för att visa instruktionen för databasen.">@Text.Get("Välj uppgraderingsväg i steg 1 för att visa instruktionen för databasen.")</p>
+                <p hidden data-path="files" data-i18n="Gå direkt till filbytet när målpaketet bekräftar att din version har samma schema.">@Text.Get("Gå direkt till filbytet när målpaketet bekräftar att din version har samma schema.")</p>
+                <div hidden data-path="migration">
+                    <p data-i18n="Låt databasadministratören granska och köra följande fil från målpaketet mot valvdatabasen medan applikationspoolen är stoppad.">@Text.Get("Låt databasadministratören granska och köra följande fil från målpaketet mot valvdatabasen medan applikationspoolen är stoppad.")</p>
+                    <code data-path="sqlserver" hidden>deploy/upgrade-access-exclusions-sqlserver.sql</code>
+                    <code data-path="postgres" hidden>deploy/upgrade-access-exclusions-postgresql.sql</code>
+                    <p data-i18n="Kontrollera att tjänstekontot kan läsa och ändra rader i Exclusions. Behåll auditdatabasens befintliga behörigheter. Detaljer finns i docs/GLOBAL-ROLES-UPGRADE.md i paketet.">@Text.Get("Kontrollera att tjänstekontot kan läsa och ändra rader i Exclusions. Behåll auditdatabasens befintliga behörigheter. Detaljer finns i docs/GLOBAL-ROLES-UPGRADE.md i paketet.")</p>
+                </div>
+                <p hidden data-path="other" data-i18n="Följ migreringsordningen och återställningsanvisningen för din källversion i målpaketets versionsinformation. Fortsätt efter att databassteget har verifierats.">@Text.Get("Följ migreringsordningen och återställningsanvisningen för din källversion i målpaketets versionsinformation. Fortsätt efter att databassteget har verifierats.")</p>
+            </div>
+            <p data-i18n="Ersätt programfilerna och wwwroot i den befintliga webbplatsen. Bevara App_Data med dess behörigheter och sammanfoga lokala anpassningar i appsettings*.json och web.config. Behåll certifikat, IIS-bindningar och tjänstekonto.">@Text.Get("Ersätt programfilerna och wwwroot i den befintliga webbplatsen. Bevara App_Data med dess behörigheter och sammanfoga lokala anpassningar i appsettings*.json och web.config. Behåll certifikat, IIS-bindningar och tjänstekonto.")</p>
+        </li>
+        <li>
+            <h2 data-i18n="Starta och verifiera">@Text.Get("Starta och verifiera")</h2>
+            <p data-method="guided" data-i18n="Setup återställer poolens tidigare driftläge. När webbplatsen körs, jämför byggversionen i Administration → Om Valvra med målpaketet och verifiera inloggning, behörigheter, äldre poster och signerad audit med testdata.">@Text.Get("Setup återställer poolens tidigare driftläge. När webbplatsen körs, jämför byggversionen i Administration → Om Valvra med målpaketet och verifiera inloggning, behörigheter, äldre poster och signerad audit med testdata.")</p>
+            <p data-method="manual" hidden data-i18n="Starta samma applikationspool. Kontrollera byggversionen i Administration → Om Valvra, Windows-inloggningen, behörigheter, äldre postversioner och signerad audit med testdata.">@Text.Get("Starta samma applikationspool. Kontrollera byggversionen i Administration → Om Valvra, Windows-inloggningen, behörigheter, äldre postversioner och signerad audit med testdata.")</p>
+            <p data-i18n="Om installationsguiden visas oväntat eller en kontroll misslyckas, stoppa poolen. Följ målpaketets återställningsanvisning. Efter en schemaändring måste databas och kontrollpunkt höra ihop och senare audithistorik bevaras.">@Text.Get("Om installationsguiden visas oväntat eller en kontroll misslyckas, stoppa poolen. Följ målpaketets återställningsanvisning. Efter en schemaändring måste databas och kontrollpunkt höra ihop och senare audithistorik bevaras.")</p>
+        </li>
+    </ol>
+    <a class="button upgrade-back" href="/setup" data-i18n="Till installationsöversikten">@Text.Get("Till installationsöversikten")</a>
+</main>
+</body></html>

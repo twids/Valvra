@@ -18,7 +18,7 @@ test('audit resource/group filters and export share criteria and preserve access
     await page.getByLabel('Operation', {exact: true}).fill('Secret.Create');
     await page.getByLabel('Person eller tjänst',{exact:true}).selectOption({label:'user'});
     const response = page.waitForResponse(r => r.url().includes('/api/audit?') && r.request().method() === 'GET');
-    await page.getByRole('button', {name: 'Filtrera', exact: true}).click();
+    await page.getByLabel('Operation', {exact:true}).press('Enter');
     const filtered = await (await response).json();
     expect(filtered).toHaveLength(2);
     expect(filtered.every(x => x.event.scope.resourceName === 'Databasplattform' && x.event.action === 'Secret.Create')).toBe(true);
@@ -102,8 +102,38 @@ test('expired audit snapshot offers an explicit refresh instead of retrying the 
  await page.goto('/audit');await expect(page.getByRole('table')).toBeVisible();expired=true;
  await page.getByRole('button',{name:'Uppdatera auditvyn',exact:true}).click();await expect(page.getByText('Expired synthetic view',{exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'Exportera denna sida',exact:true})).toBeDisabled();
+ await expect(page.getByRole('table')).toHaveCount(0);
+ await expect(page.getByLabel('Resurs', {exact:true})).toHaveCount(0);
  expired=false;await page.getByRole('button',{name:'Uppdatera auditvyn',exact:true}).last().click();await expect(page.getByText('Expired synthetic view',{exact:true})).toHaveCount(0);await expect(page.getByRole('table')).toBeVisible();
 });
+
+test('an expired login page is not downloaded as an audit export', async ({page}) => {
+    let downloads = 0;
+    page.on('download', () => downloads++);
+    await page.route('**/api/audit/export?*', route => route.fulfill({
+        contentType:'text/html', body:'<title>Sign in</title>'
+    }));
+    await page.goto('/audit');
+    await page.getByRole('button', {name:'Exportera denna sida',exact:true}).click();
+    await expect(page.getByRole('alert')).toContainText('Auditexporten misslyckades.');
+    expect(downloads).toBe(0);
+});
+
+for (const action of ['Uppdatera auditvyn', 'Exportera denna sida']) {
+    test(action + ' removes old audit rows after access changes', async ({page}) => {
+        await page.goto('/audit');
+        await expect(page.getByRole('table')).toBeVisible();
+        const endpoint = action === 'Uppdatera auditvyn' ? '**/api/audit?*' : '**/api/audit/export?*';
+        await page.route(endpoint, route => route.fulfill({status:403,json:{error:'Åtkomst nekad.'}}));
+        await page.getByRole('button', {name:action,exact:true}).click();
+        await expect(page.getByText('Åtkomsten till auditvyn kunde inte verifieras. Kontrollera din session igen.')).toBeFocused();
+        await expect(page.getByRole('table')).toHaveCount(0);
+        await expect(page.getByRole('button', {name:'Exportera denna sida'})).toHaveCount(0);
+        await page.unroute(endpoint);
+        await page.getByRole('button', {name:'Försök igen'}).click();
+        await expect(page.getByRole('table')).toBeVisible();
+    });
+}
 
 test('audit explains mutation phases and retains exact technical evidence and invalid records',async({page})=>{
  await page.route('**/api/audit/targets',route=>route.fulfill({json:{resources:[],groups:[],actors:[{id:'actor',provider:'ad',name:'Alex <img>'}],actions:['Resource.Create'],invalidEventCount:1}}));

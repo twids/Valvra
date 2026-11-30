@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="sv">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Valvra · Uppgradering</title>
+    <link rel="stylesheet" href="wwwroot/css/site.css">
+    <link rel="stylesheet" href="wwwroot/css/setup.css">
+    <style>
+        html:lang(sv) [lang="en"], html:lang(en) [lang="sv"] { display: none; }
+        .upgrade-steps a { color: var(--green); }
+    </style>
+</head>
+<body>
+<main class="setup-shell upgrade-guide">
+    <header class="setup-header">
+        <span class="brand">Valvra</span>
+        <div class="language-control"><label for="language"><span lang="sv">Språk</span><span lang="en">Language</span></label>
+            <select id="language"><option value="sv">Svenska</option><option value="en">English</option></select>
+        </div>
+    </header>
+    <h1 class="setup-intro"><span lang="sv">Uppgradera Valvra</span><span lang="en">Upgrade Valvra</span></h1>
+    <p lang="sv">För en befintlig IIS-installation på samma server. Den här sidan och alla länkar öppnas från det uppackade paketet.</p>
+    <p lang="en">For an existing IIS installation on the same server. This page and all links open from the extracted package.</p>
+    <p lang="sv">Kontrollera ZIP-filens SHA-256 mot den publicerade kontrollsumman och öppna PowerShell i det uppackade paketet. Använd ditt Windows-konto för IIS- och databasunderhåll.</p>
+    <p lang="en">Check the ZIP against the published SHA-256, then open PowerShell in the extracted package. Use your Windows account for IIS and database maintenance.</p>
+    <ol class="upgrade-steps">
+        <li>
+            <h2><span lang="sv">Granska planen före driftstopp</span><span lang="en">Review the plan before downtime</span></h2>
+            <code>.\Valvra.Setup.exe plan</code>
+            <p lang="sv">Välj IIS-webbplats. Kontrollera installerad byggversion, paketets byggversion, databas och eventuella migreringar. Planen avslutas medan webbplatsen är i sitt tidigare driftläge.</p>
+            <p lang="en">Select the IIS site. Check the installed and target builds, database and pending migrations. Planning leaves the site in its current state.</p>
+            <p lang="sv">Kontrollera det visade servernamnet, valvdatabasen och driftkontot innan du ansluter. Kontrollera eventuell SQL-aliasmappning på IIS-servern. Svara J för att ansluta med certifikatkontroll eller tryck Retur för att avbryta. Om driftkontot har ett SQL-certifikatundantag gäller det för underhållskontot endast om du skriver LITA för denna körning.</p>
+            <p lang="en">Before connecting, verify the displayed server name, vault database and runtime account. Check any SQL alias mapping on the IIS server. Enter J to connect with certificate validation, or press Enter to cancel. If the runtime uses a SQL certificate exception, it applies to the maintenance account only if you type LITA for this run.</p>
+        </li>
+        <li>
+            <h2><span lang="sv">Genomför uppgraderingen</span><span lang="en">Apply the upgrade</span></h2>
+            <code>.\Valvra.Setup.exe upgrade</code>
+            <p lang="sv">Bekräfta webbplatsen och driftstoppet. När poolen har stoppats, ta den samordnade säkerhetskopian och bekräfta att den är klar. Setup genomför migrering och filbyte och återställer poolens tidigare driftläge. Kontrollera sedan byggversionen i Administration → Om Valvra och verifiera installationen enligt <a href="docs/OPERATIONS.md">driftguiden</a>.</p>
+            <p lang="en">Confirm the site and downtime. After the pool stops, take the coordinated backup and confirm it is ready. Setup migrates the vault, replaces the files and restores the previous pool state. Check the build in Administration → About Valvra and verify the installation using the <a href="docs/OPERATIONS.md">operations guide</a>.</p>
+        </li>
+    </ol>
+    <details><summary><span lang="sv">Manuell uppgradering från 1.3.0 till AccessExclusions</span><span lang="en">Manual upgrade from 1.3.0 to AccessExclusions</span></summary>
+    <ol class="upgrade-steps">
+        <li>
+            <h2><span lang="sv">Förbered underhållet</span><span lang="en">Prepare for maintenance</span></h2>
+            <p lang="sv">Verifiera ZIP-filens SHA-256 mot utgåvans kontrollsumma och använd en separat paketmapp. Läs <a href="CHANGELOG.md">målpaketets ändringar</a> och <a href="docs/GLOBAL-ROLES-UPGRADE.md">uppgraderingsanvisningen</a>.</p>
+            <p lang="en">Verify the ZIP file against the release SHA-256 and use a separate staging directory. Read the <a href="CHANGELOG.md">target release notes</a> and <a href="docs/GLOBAL-ROLES-UPGRADE.md">upgrade procedure</a>.</p>
+        </li>
+        <li>
+            <h2><span lang="sv">Stoppa IIS-poolen och säkra återställningen</span><span lang="en">Stop the IIS pool and back up</span></h2>
+            <p lang="sv">Stoppa skrivningar och invänta att arbetsprocessen avslutas. Ta en samordnad backup av valvdatabasen och hela App_Data. Säkra även auditdatabasen, tidigare programfiler, lokala inställningar, certifikat och maskinens DPAPI-återställning enligt <a href="docs/OPERATIONS.md">driftguiden</a>.</p>
+            <p lang="en">Stop writes and wait for the worker to exit. Back up the vault database together with all of App_Data. Secure the audit database, previous application files, local settings, certificates and machine DPAPI recovery material as described in the <a href="docs/OPERATIONS.md">operations guide</a>.</p>
+            <p class="hint" lang="sv">Använder tjänsten VALVRA_CONFIG_DIR ska även den katalogen och dess kontrollpunkt ingå i backupen och bevaras vid filbytet.</p>
+            <p class="hint" lang="en">If the service uses VALVRA_CONFIG_DIR, back up that directory and its checkpoint as well, and preserve them during file replacement.</p>
+        </li>
+        <li>
+            <h2><span lang="sv">Välj skript för valvdatabasen</span><span lang="en">Choose the script for the vault database</span></h2>
+            <p lang="sv">Databasadministratören granskar och kör ett skript för migreringen till AccessExclusions. Låt poolen vara stoppad. Kontrollera sedan migreringshistoriken och tjänstekontots rättigheter till den nya tabellen.</p>
+            <p lang="en">Have the DBA review and run one script for the AccessExclusions migration. Keep the pool stopped, then check migration history and the service account’s rights on the new table.</p>
+            <div class="actions"><a class="button" href="deploy/upgrade-access-exclusions-sqlserver.sql">SQL Server (.sql)</a><a class="button" href="deploy/upgrade-access-exclusions-postgresql.sql">PostgreSQL (.sql)</a></div>
+        </li>
+        <li>
+            <h2><span lang="sv">Byt programfiler och verifiera</span><span lang="en">Replace application files and verify</span></h2>
+            <p lang="sv">Behåll hela App_Data, sammanfoga lokala konfigurationsfiler och behåll IIS-identitet och bindningar. Starta poolen och verifiera byggversion, inloggning, behörigheter, äldre poster och audit. Vid fel, stoppa poolen och följ <a href="docs/GLOBAL-ROLES-UPGRADE.md">återställningsstegen för denna migrering</a>.</p>
+            <p lang="en">Preserve all of App_Data, merge local configuration and keep the IIS identity and bindings. Start the pool and verify the build, sign-in, permissions, older records and audit. On failure, stop the pool and follow the <a href="docs/GLOBAL-ROLES-UPGRADE.md">rollback procedure for this migration</a>.</p>
+        </li>
+    </ol>
+    </details>
+</main>
+<script>
+    const language = document.getElementById("language");
+    language.value = navigator.language.toLowerCase().startsWith("en") ? "en" : "sv";
+    function setLanguage() {
+        document.documentElement.lang = language.value;
+        document.title = language.value === "sv" ? "Valvra · Uppgradering" : "Valvra · Upgrade";
+    }
+    language.addEventListener("change", setLanguage);
+    setLanguage();
+</script>
+</body></html>

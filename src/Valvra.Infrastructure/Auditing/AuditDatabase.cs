@@ -215,7 +215,7 @@ public sealed class AuditReader(AuditDatabaseOptions options, IAuditSigner signe
 
         AuditEventView Invalid() => new(new AuditEvent(reader.GetGuid(5), Guid.Empty,
             new DateTimeOffset(DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc)),
-            "", "", "Audit.InvalidPayload", null, AuditPhase.Event, "InvalidSignature", ""), hash, key, false);
+            "", "", "Audit.InvalidPayload", null, AuditPhase.Event, "InvalidSignature", ""), "", "", false);
     }
 
     private async Task<IReadOnlyList<AuditEventView>> ReadCoreAsync(Actor actor, AuditQuery query, CancellationToken ct)

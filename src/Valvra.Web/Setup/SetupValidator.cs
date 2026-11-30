@@ -176,6 +176,14 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
         if (!checks.All(x => x.Passed)) return new(settings, checks);
         if (request.ProvisionSchemas)
         {
+            await Check("Valvets driftkonto", async () =>
+            {
+                await using var runtime = Open(settings.VaultDatabase.Provider, settings.VaultDatabase.ConnectionString);
+                await runtime.OpenAsync(ct);
+                await CheckVaultAuthorityAsync(runtime, settings.VaultDatabase.Provider, ct);
+            }, "Driftkontots administrativa rättigheter har kontrollerats.", VaultConnectionFailure,
+                ex => ex is VaultValidationException ? ex.Message : VaultConnectionFailure);
+            if (!checks.All(x => x.Passed)) return new(settings, checks);
             await Check("Databasscheman", async () =>
             {
                 if (request.VaultProvisioning is null || request.AuditProvisioning is null)
@@ -212,7 +220,8 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
         await Check("Valvdatabas", async () =>
         {
             await using var db = Db(settings.VaultDatabase.Provider, settings.VaultDatabase.ConnectionString);
-            if (!await db.Database.CanConnectAsync(ct) || (await db.Database.GetPendingMigrationsAsync(ct)).Any()) throw new InvalidOperationException();
+            await CheckVaultPermissionsAsync(db, ct);
+            if ((await db.Database.GetPendingMigrationsAsync(ct)).Any()) throw new InvalidOperationException();
             if (existingCheckpointDirectory is not null)
                 await new VaultIntegrity(db, new FileIntegrityCheckpointStore(existingCheckpointDirectory), new CertificateIntegritySigner(settings.Integrity), settings.Integrity)
                     .RunAsync(() => Task.CompletedTask, ct);
@@ -220,7 +229,8 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
                 || await db.Owners.AnyAsync(ct) || await db.Secrets.AnyAsync(ct) || await db.Licenses.AnyAsync(ct) || await db.Audit.AnyAsync(ct))
                 throw new InvalidOperationException("Fresh installation requires an empty vault.");
             await db.Groups.Take(1).ToListAsync(ct);
-        }, "Runtime-identiteten kan ansluta och valvschemat är aktuellt.", "Kontrollera anslutning, Windows/SQL-rättigheter och att schemat har installerats.");
+        }, "Runtime-identiteten kan ansluta och valvschemat är aktuellt.", VaultConnectionFailure,
+            ex => ex is VaultValidationException && ex.Message is VaultAuthorityFailure or VaultTableFailure or VaultHistoryFailure ? ex.Message : VaultConnectionFailure);
         await Check("Audit: INSERT utan ändringsrätt", async () =>
         {
             await CheckPermissionsAsync(settings.AuditDatabase, writer: true, ct);
@@ -302,7 +312,7 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
         throw new VaultValidationException("Databasprovider saknar stöd.");
     }
 
-    private static VaultDbContext Db(string provider, string connection)
+    internal static VaultDbContext Db(string provider, string connection)
     {
         var options = new DbContextOptionsBuilder<VaultDbContext>();
         if (provider == "SqlServer") options.UseSqlServer(connection, x => x.MigrationsAssembly("Valvra.Migrations.SqlServer"));
@@ -310,6 +320,94 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
         return new(options.Options);
     }
     private static DbConnection Open(string provider, string connection) => provider == "SqlServer" ? new SqlConnection(connection) : new NpgsqlConnection(connection);
+
+    private const string VaultAuthorityFailure = "Använd ett separat driftkonto utan administratörs-, ägar- eller schemaändringsrättigheter i valvdatabasen.";
+    private const string VaultTableFailure = "Ge driftkontot SELECT, INSERT, UPDATE och DELETE på valvets tabeller samt SELECT på migreringshistoriken. Kontrollera att schemat är installerat.";
+    private const string VaultHistoryFailure = "Driftkontot får bara läsa migreringshistoriken. Ta bort skrivrättigheterna på __EFMigrationsHistory från kontot och dess roller.";
+    private const string VaultConnectionFailure = "Kontrollera anslutning, Windows/SQL-rättigheter och att schemat har installerats.";
+
+    private static async Task CheckVaultAuthorityAsync(DbConnection connection, string provider, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = provider == "SqlServer"
+            ? """
+                SELECT CASE WHEN IS_SRVROLEMEMBER('sysadmin')=0 AND IS_SRVROLEMEMBER('securityadmin')=0 AND IS_SRVROLEMEMBER('dbcreator')=0
+                    AND IS_ROLEMEMBER('db_owner')=0 AND IS_ROLEMEMBER('db_ddladmin')=0 AND IS_ROLEMEMBER('db_securityadmin')=0
+                    AND HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER')=0
+                    AND HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CONTROL')=0
+                    AND HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CREATE TABLE')=0
+                    AND HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CREATE SCHEMA')=0
+                    AND HAS_PERMS_BY_NAME('dbo','SCHEMA','ALTER')=0 AND HAS_PERMS_BY_NAME('dbo','SCHEMA','TAKE OWNERSHIP')=0
+                    AND NOT EXISTS (SELECT 1 FROM sys.tables WHERE schema_id=SCHEMA_ID('dbo')
+                        AND (HAS_PERMS_BY_NAME('dbo.'+QUOTENAME(name),'OBJECT','ALTER')=1
+                        OR HAS_PERMS_BY_NAME('dbo.'+QUOTENAME(name),'OBJECT','TAKE OWNERSHIP')=1))
+                    THEN 1 ELSE 0 END
+                """
+            : """
+                SELECT NOT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_roles r
+                    WHERE (r.rolname=current_user OR pg_catalog.pg_has_role(current_user, r.oid,
+                        CASE WHEN current_setting('server_version_num')::int >= 160000 THEN 'SET' ELSE 'MEMBER' END))
+                    AND (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole
+                        OR pg_catalog.has_database_privilege(r.oid, current_database(), 'CREATE')
+                        OR pg_catalog.has_schema_privilege(r.oid, 'public', 'CREATE')
+                        OR EXISTS (SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname=current_database() AND pg_catalog.pg_has_role(r.oid,d.datdba,'USAGE'))
+                        OR EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname='public' AND pg_catalog.pg_has_role(r.oid,n.nspowner,'USAGE'))
+                        OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace='public'::regnamespace
+                            AND c.relkind IN ('r','p') AND pg_catalog.pg_has_role(r.oid,c.relowner,'USAGE'))))
+                """;
+        var permitted = await command.ExecuteScalarAsync(ct);
+        if (permitted is null or DBNull || !Convert.ToBoolean(permitted, System.Globalization.CultureInfo.InvariantCulture))
+            throw new VaultValidationException(VaultAuthorityFailure);
+    }
+
+    internal static async Task CheckVaultPermissionsAsync(VaultDbContext db, CancellationToken ct)
+    {
+        var sql = db.Database.IsSqlServer();
+        var tables = db.Model.GetEntityTypes().Select(entity => entity.GetTableName()!).Append("__EFMigrationsHistory").ToHashSet(StringComparer.Ordinal);
+        await db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            var connection = db.Database.GetDbConnection();
+            await CheckVaultAuthorityAsync(connection, sql ? "SqlServer" : "PostgreSql", ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql
+                ? """
+                    SELECT t.name, HAS_PERMS_BY_NAME(o.name,'OBJECT','SELECT'),
+                        CASE WHEN HAS_PERMS_BY_NAME(o.name,'OBJECT','INSERT')=1 AND HAS_PERMS_BY_NAME(o.name,'OBJECT','UPDATE')=1
+                            AND HAS_PERMS_BY_NAME(o.name,'OBJECT','DELETE')=1 THEN 1 ELSE 0 END,
+                        CASE WHEN t.name='__EFMigrationsHistory' AND HAS_PERMS_BY_NAME(o.name,'OBJECT','INSERT')=0
+                            AND HAS_PERMS_BY_NAME(o.name,'OBJECT','UPDATE')=0 AND HAS_PERMS_BY_NAME(o.name,'OBJECT','DELETE')=0
+                            AND HAS_PERMS_BY_NAME(o.name,'OBJECT','ALTER')=0
+                            AND NOT EXISTS (SELECT 1 FROM sys.columns col WHERE col.object_id=t.object_id
+                                AND ISNULL(HAS_PERMS_BY_NAME(o.name,'OBJECT','UPDATE',col.name,'COLUMN'),1)<>0)
+                            THEN 1 ELSE 0 END
+                    FROM sys.tables t CROSS APPLY (VALUES ('dbo.'+QUOTENAME(t.name))) o(name)
+                    WHERE t.schema_id=SCHEMA_ID('dbo')
+                    """
+                : """
+                    SELECT c.relname, pg_catalog.has_table_privilege(c.oid,'SELECT') AND pg_catalog.has_schema_privilege(c.relnamespace,'USAGE'),
+                        pg_catalog.has_table_privilege(c.oid,'INSERT') AND pg_catalog.has_table_privilege(c.oid,'UPDATE') AND pg_catalog.has_table_privilege(c.oid,'DELETE'),
+                        CASE WHEN c.relname='__EFMigrationsHistory' THEN NOT EXISTS (
+                            SELECT 1 FROM pg_catalog.pg_roles r WHERE (r.rolname=current_user OR pg_catalog.pg_has_role(current_user,r.oid,
+                                CASE WHEN current_setting('server_version_num')::int >= 160000 THEN 'SET' ELSE 'MEMBER' END))
+                            AND (pg_catalog.has_table_privilege(r.oid,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')
+                                OR pg_catalog.has_any_column_privilege(r.oid,c.oid,'INSERT,UPDATE'))) END
+                    FROM pg_catalog.pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p')
+                    """;
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var table = reader.GetString(0);
+                if (!tables.Remove(table)) continue;
+                if (!Granted(1) || (table != "__EFMigrationsHistory" && !Granted(2))) throw new VaultValidationException(VaultTableFailure);
+                if (table == "__EFMigrationsHistory" && !Granted(3)) throw new VaultValidationException(VaultHistoryFailure);
+            }
+            if (tables.Count != 0) throw new VaultValidationException(VaultTableFailure);
+            bool Granted(int column) => !reader.IsDBNull(column) && Convert.ToBoolean(reader.GetValue(column), System.Globalization.CultureInfo.InvariantCulture);
+        }
+        finally { await db.Database.CloseConnectionAsync(); }
+    }
 
     public static async Task CheckPermissionsAsync(AuditDatabaseOptions options, bool writer, CancellationToken ct)
     {

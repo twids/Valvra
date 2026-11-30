@@ -66,10 +66,22 @@ public sealed class FileIntegrityCheckpointStore(string directory) : IIntegrityC
         try
         {
             var protectedBytes = ProtectedData.Protect(bytes, Entropy, DataProtectionScope.LocalMachine);
-            var temporary = CheckpointPath + ".new";
-            await using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            { await file.WriteAsync(protectedBytes, ct); file.Flush(true); }
-            File.Move(temporary, CheckpointPath, overwrite: true);
+            var temporary = Path.Combine(directory, $"checkpoint-{Guid.NewGuid():N}.tmp");
+            var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough);
+            try
+            {
+                await using (file)
+                {
+                    await file.WriteAsync(protectedBytes, ct);
+                    file.Flush(true);
+                }
+                File.Move(temporary, CheckpointPath, overwrite: true);
+            }
+            catch
+            {
+                File.Delete(temporary);
+                throw;
+            }
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }

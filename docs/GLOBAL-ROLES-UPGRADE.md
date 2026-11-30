@@ -4,19 +4,15 @@ This change follows v1.3.0 and requires a vault database migration. It does not 
 
 ## Upgrade an existing IIS installation
 
+In the extracted target package on the IIS server, run `.\Valvra.Setup.exe plan` with your Windows account for IIS and vault database maintenance. Compare the installed and target builds, site, configuration directory, database and pending migrations before scheduling downtime. During the maintenance window, run `.\Valvra.Setup.exe upgrade`. Setup checks the target again before asking to stop the pool. Complete the coordinated backup at the backup prompt, then confirm to migrate the database and install the application files. Re-run the same package after correcting an error, or restore the matched backup set. The manual procedure follows below.
+
+Open `Upgrade.html` from the root of the extracted package for the Swedish or English offline guide and local links to both provider scripts.
+
 1. Back up the vault database, audit database, deployed configuration, complete `App_Data`, certificates and recovery material. Verify the backups can be restored. Keep the old application package with the corresponding backups.
 2. Stage and verify the new application package. Stop the IIS application pool and verify its worker process has exited. Keep the application stopped throughout migration and deployment.
-3. From the source revision matching the new package, run `dotnet tool restore`. Use a separate DBA/migration identity with schema permissions. Never give the IIS runtime identity schema administration rights.
-4. Set `VALVRA_DB_PROVIDER` to `SqlServer` or `PostgreSql`, and set `VALVRA_MIGRATION_CONNECTION` securely in that process environment. See [database connection and migration instructions](DATABASES.md#migrations-from-source). Do not place a password in shell history or command arguments.
-5. Review the upgrade SQL before applying it:
-
-   ```powershell
-   # SQL Server: v1.3.0 schema to this change
-   dotnet ef migrations script 20261005175119_IntegrityAndLicenseHistory 20261014155449_AccessExclusions --idempotent --project src/Valvra.Migrations.SqlServer --startup-project src/Valvra.Web --output upgrade-reviewed.sql
-   dotnet ef database update 20261014155449_AccessExclusions --project src/Valvra.Migrations.SqlServer --startup-project src/Valvra.Web
-   ```
-
-   For PostgreSQL, use project `src/Valvra.Migrations.PostgreSql`, baseline `20261005175321_IntegrityAndLicenseHistory` and destination `20261014155601_AccessExclusions`. The migration adds the empty `Exclusions` table and a unique person/target index. It must not rewrite existing vault rows or integrity checkpoints. Remove `VALVRA_MIGRATION_CONNECTION` from the process environment afterwards.
+3. For the upgrade from 1.3.0, choose the script from the extracted target package that matches the **vault database**. SQL Server uses `deploy/upgrade-access-exclusions-sqlserver.sql`. PostgreSQL uses `deploy/upgrade-access-exclusions-postgresql.sql`.
+4. Have the DBA review the complete script and run it against the vault database with a migration identity using the provider's SQL client. The packaged script runs without the source tree or a .NET SDK on the server. Keep the IIS runtime account's existing privileges. For source-based deployments, the [database guide](DATABASES.md#migrations-from-source) describes the EF alternative.
+5. Verify that migration history includes `20261014155449_AccessExclusions` for SQL Server or `20261014155601_AccessExclusions` for PostgreSQL. The migration adds an empty `Exclusions` table and a unique person/target index. If the script reports an unexpected baseline, check the selected database and source release before proceeding.
 6. Verify the runtime identity has SELECT, INSERT, UPDATE and DELETE on the new table, without ALTER or ownership. Existing schema-level grants may already cover it; installations using individual table grants require an explicit DBA grant. Preserve the audit database's append-only restrictions.
 7. Deploy the staged application while preserving the installation's complete `App_Data` and protected configuration. Do not rerun setup, initialize a new vault or replace the integrity checkpoint. Start the application pool and verify sign-in, older secret/license versions, audit, integrity and content access.
 8. In **Administration → Global roles**, explicitly assign **Global administrator** or **License administrator** to the intended individual accounts. Verify ordinary users retain their previous rights. Test import to an allowed destination, a denied destination, license administration without key reads, and explicit restoration of an exclusion.

@@ -21,7 +21,7 @@ public sealed record LicenseDestinationView(Guid Id, string Name, string Path, V
 public sealed record AccessView(IReadOnlyList<AccessGrant> Grants, IReadOnlyList<ResourceOwner> Owners, IReadOnlyList<DirectorySubject>? Subjects = null,
     VaultPermission EffectivePermissions = VaultPermission.None);
 
-public sealed class VaultOperations(VaultDbContext db, AccessService access, AuditService audit, ISecretCipher cipher, TimeProvider clock,
+public sealed partial class VaultOperations(VaultDbContext db, AccessService access, AuditService audit, ISecretCipher cipher, TimeProvider clock,
     IDirectoryProvider directory, VaultIntegrity integrity)
 {
     public async Task<IReadOnlyList<DirectorySubject>> ActivePeopleAsync(Actor actor,Guid? licenseId,CancellationToken ct)
@@ -561,7 +561,8 @@ public sealed class VaultOperations(VaultDbContext db, AccessService access, Aud
     public async Task UnassignLicenseAsync(Actor actor, Guid assignmentId, string correlation, CancellationToken ct)
     {
         var assignment = await db.Assignments.SingleOrDefaultAsync(x => x.Id == assignmentId, ct) ?? throw new AccessDeniedException();
-        var license = await db.Licenses.SingleAsync(x => x.Id == assignment.LicenseId, ct);
+        var license = await db.Licenses.SingleOrDefaultAsync(x => x.Id == assignment.LicenseId && !x.Deleted, ct)
+            ?? throw new AccessDeniedException();
         await access.RequireLicenseAsync(actor, license.ResourceId, VaultPermission.Modify, ct);
         if(assignment.ResourceId is {} destination&&await access.IsExcludedAsync(actor,TargetKind.Resource,destination,ct))throw new AccessDeniedException();
         await audit.MutationAsync(actor, "License.Unassign", license.Id, correlation, async token =>
@@ -645,8 +646,12 @@ public sealed class VaultOperations(VaultDbContext db, AccessService access, Aud
 
     private async Task ValidateSubjectAsync(string provider, string id, SubjectKind kind, CancellationToken ct)
     {
-        if (provider != directory.ProviderId || await directory.FindAsync(id, kind, ct) is null)
+        if (provider != directory.ProviderId)
             throw new VaultValidationException("Identiteten finns inte i den konfigurerade katalogen.");
+        var subject = await directory.FindAsync(id, kind, ct)
+            ?? throw new VaultValidationException("Identiteten finns inte i den konfigurerade katalogen.");
+        if (subject.Provider != provider || subject.Id != id || subject.Kind != kind)
+            throw new AccessDeniedException();
     }
     private async Task RequireLicenseFreshAsync(Actor actor, Guid target, VaultPermission permission, CancellationToken ct) =>
         await access.RequireLicenseAsync(await FreshActorAsync(actor, ct), target, permission, ct);

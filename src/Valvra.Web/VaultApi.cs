@@ -10,6 +10,7 @@ namespace Valvra.Web;
 public sealed record CreateGroupRequest(string Name, Guid? ParentId);
 public sealed record CreateResourceRequest(string Name, Guid GroupId);
 public sealed record RenameRequest(string Name, long Revision);
+public sealed record ContentSearchRequest(string? Query, bool AccountsOnly = false, int Offset = 0);
 public sealed record MoveRequest(Guid DestinationGroupId, long Revision);
 public sealed record SecretRequest(string Title, SecretPayload? Payload, string? LdapProfileId, long Revision = 0, SecretChange SecretChange = SecretChange.Replace);
 public sealed record RevealRequest(int? Version = null, bool Copy = false);
@@ -27,6 +28,8 @@ public static class VaultApi
     {
         app.MapImportApi();
         var api = app.MapGroup("/api").RequireAuthorization();
+        api.MapPost("/content/search", async (ContentSearchRequest body, HttpContext ctx, CurrentActor current, VaultService vault) =>
+            await current.RunAsync(ctx, async actor => Results.Ok(await vault.SearchContentAsync(actor, body.Query, ctx.RequestAborted, body.AccountsOnly, body.Offset))));
         api.MapGet("/directory/active",async(HttpContext ctx,CurrentActor current,VaultService vault)=>
             await current.RunAsync(ctx,async actor=>Results.Ok(await vault.ActivePeopleAsync(actor,null,ctx.RequestAborted))));
         api.MapGet("/settings/people/active",async(HttpContext ctx,CurrentActor current,VaultService vault,GlobalRoleService globals)=>
@@ -170,6 +173,7 @@ public static class VaultApi
                 var events=snapshotId is {} token?snapshots.Page(actor,token,query,stamp).Events:await reader.ReadAsync(actor,query,ctx.RequestAborted);
                 events=await globals.VisibleAuditAsync(actor,events,ctx.RequestAborted);
                 await audit.RecordAsync(actor, "Audit.Export", null, "Success", ctx.TraceIdentifier, ctx.RequestAborted);
+                await globals.RequireFreshAsync(actor, GlobalRole.Auditor, ctx.RequestAborted);
                 return Results.File(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(events), "application/json", "valvra-audit.json");
             }));
         api.MapGet("/health", async (HttpContext ctx, CurrentActor current, Valvra.Infrastructure.Data.VaultDbContext db, AuditService audit) =>

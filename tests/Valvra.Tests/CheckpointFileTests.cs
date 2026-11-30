@@ -46,4 +46,26 @@ public sealed class CheckpointFileTests
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
+
+    [RequiresWindows]
+    public async Task CheckpointWritesUseTheirOwnTemporaryFileAndCleanUpOnCancellation()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "valvra-checkpoint-test-" + Guid.NewGuid());
+        try
+        {
+            var store = new FileIntegrityCheckpointStore(directory);
+            await using var lease = await store.AcquireAsync(default);
+            using var signer = new TestIntegritySigner();
+            var checkpoint = new IntegrityCheckpoint(signer.Sign(Guid.NewGuid(), 1, new string('c', 64)));
+            var otherFile = Path.Combine(directory, "checkpoint.bin.new");
+            await File.WriteAllTextAsync(otherFile, "existing");
+            await store.WriteAsync(checkpoint, default);
+            var previous = await File.ReadAllBytesAsync(Path.Combine(directory, "checkpoint.bin"));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.WriteAsync(checkpoint, new CancellationToken(true)));
+            Assert.Equal(previous, await File.ReadAllBytesAsync(Path.Combine(directory, "checkpoint.bin")));
+            Assert.Equal("existing", await File.ReadAllTextAsync(otherFile));
+            Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
 }

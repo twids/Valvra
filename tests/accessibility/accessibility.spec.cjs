@@ -28,6 +28,38 @@ test.beforeEach(async ({page}) => {
     await page.route('**/api/setup/draft', route => route.fulfill({json: {saved: true}}));
 });
 
+test('setup keeps credentials while consulting another tab and clears them before history restoration', async ({page}) => {
+    await page.addInitScript(() => {
+        const fetch = window.fetch.bind(window);
+        window.setupRequests = [];
+        window.fetch = (url, options) => {
+            if (String(url).startsWith('/api/setup/')) window.setupRequests.push([url, options.mode, options.redirect]);
+            return fetch(url, options);
+        };
+    });
+    await page.route('**/api/setup/status', route => route.fulfill({json:{canConfigure:true, csrfToken:'synthetic'}}));
+    await page.goto('/setup');
+    const code = page.locator('#setup-code');
+    await code.fill('a'.repeat(64));
+    await page.getByRole('button',{name:'2 · Databaser',exact:true}).click();
+    await page.locator('#setup-vaultAuthentication').selectOption('Password');
+    const password = page.locator('#setup-vaultPassword');
+    await password.fill('synthetic');
+    await page.getByRole('button',{name:'Spara utkast',exact:true}).click();
+    await expect(page.getByRole('status')).toContainText('Utkastet är sparat');
+    expect(await page.evaluate(() => window.setupRequests)).toEqual([
+        ['/api/setup/status', 'same-origin', 'error'], ['/api/setup/draft', 'same-origin', 'error']
+    ]);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(password).toHaveValue('synthetic');
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+    await expect(code).toHaveValue('');
+    await expect(password).toHaveValue('');
+    await Promise.all([page.waitForEvent('domcontentloaded'), page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})))]);
+    await expect(code).toBeVisible();
+    await expect(code).toHaveValue('');
+});
+
 test('installation guide: incomplete drafts survive reload without passwords and save before failed tests', async ({page}) => {
     let savedDraft, saves = 0;
     await page.route('**/api/setup/status', route => route.fulfill({json: {canConfigure: true, csrfToken: 'synthetic'}}));
@@ -537,4 +569,16 @@ test('synthetic demo uses the same accessible navigation, tables and named revea
     await audit(page);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', {name: 'Visa nyckel · Exempelprogram', exact: true})).toBeFocused();
+});
+test('installation guide: status can be retried before the first step', async ({page}) => {
+    let attempts = 0;
+    await page.route('**/api/setup/status', route => ++attempts === 1
+        ? route.fulfill({status:503})
+        : route.fulfill({json:{canConfigure:true,csrfToken:'synthetic'}}));
+    await page.goto('/setup');
+    await expect(page.locator('#setup-form')).toBeHidden();
+    await expect(page.locator('#steps')).toBeHidden();
+    await page.locator('button').filter({hasText:/Försök igen|Retry/}).click();
+    await expect(page.locator('#step-0')).toBeFocused();
+    await expect(page.locator('#setup-form')).toBeVisible();
 });

@@ -56,16 +56,24 @@ public sealed class SetupConfigurationStore(string directory)
             try
             {
                 var protectedBytes = ProtectedData.Protect(plaintext, DraftEntropy, DataProtectionScope.LocalMachine);
-                var temporary = DraftPath + ".new";
-                using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-                { file.Write(protectedBytes); file.Flush(true); }
-                File.Move(temporary, DraftPath, overwrite: true);
+                ReplaceFile(DraftPath, protectedBytes);
             }
             finally { CryptographicOperations.ZeroMemory(plaintext); }
         }
     }
     public InstallationSettings? ReadSettings()
     { using var stream = Load(); return stream is null ? null : JsonSerializer.Deserialize<InstallationSettings>(stream); }
+    internal InstallationSettings ReadForMaintenance(string expectedDigest)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Configuration protection requires Windows DPAPI.");
+        // Verify the exact bytes used by the elevated process, including after the backup pause.
+        var encrypted = File.ReadAllBytes(SettingsPath);
+        if (!Convert.ToHexString(SHA256.HashData(encrypted)).Equals(expectedDigest, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Installationskonfigurationen har ändrats. Läs in uppgraderingsplanen igen.");
+        var plaintext = ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.LocalMachine);
+        try { return JsonSerializer.Deserialize<InstallationSettings>(plaintext) ?? throw new InvalidDataException("Installationskonfigurationen är ogiltig."); }
+        finally { CryptographicOperations.ZeroMemory(plaintext); }
+    }
     public async Task<Guid> InstallationIdAsync(CancellationToken ct)
     {
         if (ReadSettings() is { } settings) return settings.Integrity.InstallationId;
@@ -85,7 +93,7 @@ public sealed class SetupConfigurationStore(string directory)
     {
         Directory.CreateDirectory(directory);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        File.WriteAllText(BootstrapPath, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))));
+        ReplaceFile(BootstrapPath, Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)))));
         return token;
     }
 
@@ -109,14 +117,23 @@ public sealed class SetupConfigurationStore(string directory)
         {
             Directory.CreateDirectory(directory);
             var protectedBytes = ProtectedData.Protect(plaintext, Entropy, DataProtectionScope.LocalMachine);
-            var temporary = SettingsPath + ".new";
-            using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            { file.Write(protectedBytes); file.Flush(true); }
-            File.Move(temporary, SettingsPath, overwrite: true);
+            ReplaceFile(SettingsPath, protectedBytes);
             File.Delete(DraftPath);
             File.Delete(BootstrapPath);
         }
         finally { CryptographicOperations.ZeroMemory(plaintext); }
+    }
+    private static void ReplaceFile(string destination, byte[] bytes)
+    {
+        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, Guid.NewGuid().ToString("N") + ".new");
+        // Never open an existing service-writable file for writing under the operator's identity.
+        var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough);
+        try
+        {
+            using (file) { file.Write(bytes); file.Flush(true); }
+            File.Move(temporary, destination, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
     }
     public DirectorySettings UpdateDirectory(DirectorySettings candidate)
     {
