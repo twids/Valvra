@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Valvra.Core;
 using Valvra.Infrastructure.Data;
@@ -81,7 +82,7 @@ public sealed class ApplicationSettingsTests
         await using var host = new TestWebHost(); using var admin = host.Client("user"); await host.AddCsrfAsync(admin);
         var store = host.Services.GetRequiredService<IApplicationSettingsStore>(); var old = store.Read();
         ((FakeDirectoryProbe)host.Services.GetRequiredService<IDirectoryConfigurationProbe>()).Fail = true;
-        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/settings/directory", new SettingsUpdateRequest(old with { Server = "new.example.test" }, "test"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/settings/directory", new SettingsUpdateRequest(old, "test"))).StatusCode);
         Assert.Equal(old, store.Read()); Assert.Contains(host.Transport.Events, x => x.Action == "Settings.DirectoryUpdate" && x.Phase == AuditPhase.Failed);
     }
     [Fact]
@@ -115,6 +116,29 @@ public sealed class ApplicationSettingsTests
         Assert.Equal(0, ((FakeDirectoryProbe)host.Services.GetRequiredService<IDirectoryConfigurationProbe>()).Calls);
     }
     [Fact]
+    public async Task DirectoryTestsAndChangesRequireAnOperatorApprovedHostAndPort()
+    {
+        await using var host = new TestWebHost();
+        using var admin = host.Client("user");
+        await host.AddCsrfAsync(admin);
+        var store = host.Services.GetRequiredService<IApplicationSettingsStore>();
+        var probe = (FakeDirectoryProbe)host.Services.GetRequiredService<IDirectoryConfigurationProbe>();
+        var original = store.Read();
+        var alternate = original with { Server = "dc02.example.test" };
+        host.Services.GetRequiredService<IConfiguration>()["DirectoryTrust:AdditionalEndpoints:0"] = "DC02.example.test:636";
+        foreach (var change in new[] { alternate with { Port = 3269 }, original with { Port = 3269 }, alternate with { Server = "dc03.example.test" } })
+        {
+            foreach (var path in new[] { "/api/settings/directory/test", "/api/settings/directory" })
+                Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync(path, new SettingsUpdateRequest(change, "test"))).StatusCode);
+        }
+        Assert.Equal(0, probe.Calls);
+        Assert.Equal(original, store.Read());
+        foreach (var path in new[] { "/api/settings/directory/test", "/api/settings/directory" })
+            Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync(path, new SettingsUpdateRequest(alternate, "test"))).StatusCode);
+        Assert.Equal(2, probe.Calls);
+        Assert.Equal(alternate.Server, store.Read().Server);
+    }
+    [Fact]
     public async Task SettingsChangesRequireCsrf()
     {
         await using var host = new TestWebHost(); using var admin = host.Client("user");
@@ -137,7 +161,7 @@ public sealed class ApplicationSettingsTests
     {
         await using var host = new TestWebHost(); using var admin = host.Client("user"); await host.AddCsrfAsync(admin);
         var store = host.Services.GetRequiredService<IApplicationSettingsStore>(); var old = store.Read(); host.Transport.Fail = true;
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await admin.PostAsJsonAsync("/api/settings/directory", new SettingsUpdateRequest(old with {Server="other.example.test"}, "test"))).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await admin.PostAsJsonAsync("/api/settings/directory", new SettingsUpdateRequest(old with {TimeoutSeconds=5}, "test"))).StatusCode);
         Assert.Equal(old, store.Read());
         Assert.Equal(0, ((FakeDirectoryProbe)host.Services.GetRequiredService<IDirectoryConfigurationProbe>()).Calls);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await admin.PostAsJsonAsync("/api/settings/roles", new GlobalRoleRequest("ad", "outsider", SubjectKind.User, GlobalRole.SystemAdministrator, 0))).StatusCode);

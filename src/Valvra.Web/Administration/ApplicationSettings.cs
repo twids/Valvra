@@ -72,17 +72,24 @@ public sealed class DirectoryConfigurationProbe(ProviderRegistry modules) : IDir
 public sealed record SettingsUpdateRequest(DirectorySettings Settings, string Query);
 public sealed record GlobalRoleRequest(string Provider, string SubjectId, SubjectKind Kind, GlobalRole Roles, long Revision);
 public sealed class ApplicationSettingsService(IApplicationSettingsStore store, ProviderRegistry modules, DirectoryConfiguration runtime,
-    IDirectoryConfigurationProbe probe, GlobalRoleService globals, AuditService audit, Valvra.Infrastructure.Security.VaultIntegrity integrity)
+    IDirectoryConfigurationProbe probe, GlobalRoleService globals, AuditService audit, Valvra.Infrastructure.Security.VaultIntegrity integrity,
+    IConfiguration configuration)
 {
     public async Task<DirectorySettings> ReadAsync(Actor actor, CancellationToken ct)
     { await globals.RequireAsync(actor, GlobalRole.SystemAdministrator, ct); return store.Read(); }
-    private DirectorySettings Validate(DirectorySettings candidate)
+    private void Validate(DirectorySettings candidate)
     {
         candidate.Validate(modules); var current = store.Read();
         if (candidate.LoginProviderId != current.LoginProviderId || candidate.DirectoryProviderId != current.DirectoryProviderId)
             throw new VaultValidationException("Providerbyte kräver en operatörskontrollerad koppling av befintliga identiteter.");
         if (candidate.Revision != current.Revision) throw new VaultConflictException("Posten har ändrats. Ladda om före nytt försök.");
-        return current;
+        // Probing sends the service identity to the endpoint. Trust for a new
+        // host/port must come from the server operator before opening a connection.
+        if (candidate.Port == current.Port && string.Equals(candidate.Server, current.Server, StringComparison.OrdinalIgnoreCase)) return;
+        var endpoint = FormattableString.Invariant($"{candidate.Server}:{candidate.Port}");
+        var allowed = configuration.GetSection("DirectoryTrust:AdditionalEndpoints").Get<string[]>() ?? [];
+        if (!allowed.Contains(endpoint, StringComparer.OrdinalIgnoreCase))
+            throw new VaultValidationException("Be serveroperatören att godkänna katalogserverns DNS-namn och LDAPS-port innan du testar eller sparar.");
     }
     private static void ValidateRequest(SettingsUpdateRequest request)
     {
@@ -92,14 +99,17 @@ public sealed class ApplicationSettingsService(IApplicationSettingsStore store, 
     public async Task<DirectoryProbeResult> TestAsync(Actor actor, SettingsUpdateRequest request, string correlation, CancellationToken ct)
     {
         await globals.RequireAsync(actor, GlobalRole.SystemAdministrator, ct); ValidateRequest(request); Validate(request.Settings);
+        DirectoryProbeResult result;
         try
         {
-            var result = await probe.TestAsync(request.Settings, actor.SubjectId, request.Query, ct);
+            result = await probe.TestAsync(request.Settings, actor.SubjectId, request.Query, ct);
             if (result.SubjectId != actor.SubjectId || result.Provider != actor.Provider) throw new AccessDeniedException();
-            await audit.RecordAsync(actor, "Settings.DirectoryTest", null, "Verified", correlation, ct); return result;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         { await audit.RecordAsync(actor, "Settings.DirectoryTest", null, "Failed", correlation, ct); throw; }
+        await audit.RecordAsync(actor, "Settings.DirectoryTest", null, "Verified", correlation, ct);
+        await globals.RequireFreshAsync(actor, GlobalRole.SystemAdministrator, ct);
+        return result;
     }
     public Task<DirectorySettings> UpdateAsync(Actor actor, SettingsUpdateRequest request, string correlation, CancellationToken ct) => integrity.RunAsync(async () =>
     {
@@ -109,6 +119,7 @@ public sealed class ApplicationSettingsService(IApplicationSettingsStore store, 
             await globals.RequireAsync(actor, GlobalRole.SystemAdministrator, token); Validate(request.Settings);
             var result = await probe.TestAsync(request.Settings, actor.SubjectId, request.Query, token);
             if (result.SubjectId != actor.SubjectId || result.Provider != actor.Provider) throw new AccessDeniedException();
+            await globals.RequireFreshAsync(actor, GlobalRole.SystemAdministrator, token);
             var saved = store.Update(request.Settings); runtime.Apply(saved.Options()); return saved;
         }, ct, System.Text.Json.JsonSerializer.Serialize(request.Settings));
     }, ct);

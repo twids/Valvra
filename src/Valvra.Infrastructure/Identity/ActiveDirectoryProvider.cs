@@ -1,4 +1,5 @@
 using System.DirectoryServices.Protocols;
+using System.Globalization;
 using System.Net;
 using System.Runtime.Versioning;
 using System.Security.Claims;
@@ -23,9 +24,9 @@ public sealed class WindowsIdentityProvider : IIdentityProvider
     public string ProviderId => "ad";
     public string? GetSubjectId(ClaimsPrincipal principal)
     {
-        if (principal.Identity?.IsAuthenticated != true) return null;
-        return principal.FindFirst(ClaimTypes.PrimarySid)?.Value
-            ?? (OperatingSystem.IsWindows() && principal.Identity is WindowsIdentity windows ? windows.User?.Value : null);
+        if (principal.Identity is not ClaimsIdentity { IsAuthenticated: true } identity) return null;
+        if (OperatingSystem.IsWindows() && identity is WindowsIdentity windows) return windows.User?.Value;
+        return identity.FindFirst(ClaimTypes.PrimarySid)?.Value;
     }
 }
 
@@ -41,10 +42,10 @@ public sealed class ActiveDirectoryProvider(ActiveDirectoryOptions options) : ID
         {
             using var connection = Connect();
             var user = Search(connection, $"(&(objectCategory=person)(objectClass=user)(objectSid={SidFilter(subjectId)}))",
-                "objectSid", "displayName", "sAMAccountName", "userAccountControl", "primaryGroupID").SingleOrDefault();
+                "objectSid", "displayName", "sAMAccountName", "userAccountControl", "accountExpires", "primaryGroupID").SingleOrDefault();
             if (user is null) throw new AccessDeniedException();
             var enabled = (int.Parse(Text(user, "userAccountControl"), System.Globalization.CultureInfo.InvariantCulture) & 2) == 0;
-            if (!enabled) throw new AccessDeniedException();
+            if (!enabled || !HasCurrentAccountLifetime(Text(user, "accountExpires"), DateTimeOffset.UtcNow)) throw new AccessDeniedException();
             var groups = Search(connection, $"(&{Category(SubjectKind.Group)}(member:1.2.840.113556.1.4.1941:={Escape(user.DistinguishedName)}))", "objectSid")
                 .Select(Sid).ToHashSet(StringComparer.Ordinal);
             var accountSid = new SecurityIdentifier(subjectId);
@@ -75,9 +76,11 @@ public sealed class ActiveDirectoryProvider(ActiveDirectoryOptions options) : ID
         using var connection = Connect();
         var category = Category(kind);
         var term = Escape(query);
-        var entries = SearchAt(connection, SearchBase(kind), $"(&{category}(|(sAMAccountName={term}*)(displayName={term}*)(cn={term}*)))", "objectSid", "displayName", "sAMAccountName", "cn");
+        var entries = SearchAt(connection, SearchBase(kind), $"(&{category}(|(sAMAccountName={term}*)(displayName={term}*)(cn={term}*)))", "objectSid", "displayName", "sAMAccountName", "cn", "accountExpires");
         cancellationToken.ThrowIfCancellationRequested();
-        return entries.Take(100).Select(x => new DirectorySubject("ad", Sid(x), Text(x, "displayName", "sAMAccountName", "cn"), kind, Text(x, "sAMAccountName"))).ToArray();
+        var now = DateTimeOffset.UtcNow;
+        return entries.Where(x => kind != SubjectKind.User || HasCurrentAccountLifetime(Text(x, "accountExpires"), now))
+            .Take(100).Select(x => new DirectorySubject("ad", Sid(x), Text(x, "displayName", "sAMAccountName", "cn"), kind, Text(x, "sAMAccountName"))).ToArray();
     }, cancellationToken);
 
     public Task<DirectorySubject?> FindAsync(string subjectId, SubjectKind kind, CancellationToken cancellationToken) => Task.Run(() =>
@@ -85,8 +88,9 @@ public sealed class ActiveDirectoryProvider(ActiveDirectoryOptions options) : ID
         if (!Enum.IsDefined(kind)) throw new VaultValidationException("Ogiltig katalogtyp.");
         using var connection = Connect();
         var category = Category(kind);
-        var entry = SearchAt(connection, SearchBase(kind), $"(&{category}(objectSid={SidFilter(subjectId)}))", "objectSid", "displayName", "sAMAccountName", "cn").SingleOrDefault();
+        var entry = SearchAt(connection, SearchBase(kind), $"(&{category}(objectSid={SidFilter(subjectId)}))", "objectSid", "displayName", "sAMAccountName", "cn", "accountExpires").SingleOrDefault();
         cancellationToken.ThrowIfCancellationRequested();
+        if (entry is not null && kind == SubjectKind.User && !HasCurrentAccountLifetime(Text(entry, "accountExpires"), DateTimeOffset.UtcNow)) return null;
         return entry is null ? null : new DirectorySubject("ad", Sid(entry), Text(entry, "displayName", "sAMAccountName", "cn"), kind, Text(entry, "sAMAccountName"));
     }, cancellationToken);
 
@@ -134,6 +138,10 @@ public sealed class ActiveDirectoryProvider(ActiveDirectoryOptions options) : ID
         return result.ToString();
     }
 
+    internal static bool HasCurrentAccountLifetime(string value, DateTimeOffset now) =>
+        long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var expiry)
+        && (expiry == 0 || expiry > now.ToFileTime());
+
     private static string SidFilter(string sid)
     {
         var value = new SecurityIdentifier(sid);
@@ -141,7 +149,9 @@ public sealed class ActiveDirectoryProvider(ActiveDirectoryOptions options) : ID
         value.GetBinaryForm(bytes, 0);
         return string.Concat(bytes.Select(x => $"\\{x:x2}"));
     }
-    private static string Sid(SearchResultEntry entry) => new SecurityIdentifier((byte[])entry.Attributes["objectSid"][0], 0).Value;
+    private static string Sid(SearchResultEntry entry) => ReadSid(entry.Attributes["objectSid"]);
+    internal static string ReadSid(DirectoryAttribute attribute) =>
+        new SecurityIdentifier((byte[])attribute.GetValues(typeof(byte[]))[0], 0).Value;
     private static string Text(SearchResultEntry entry, params string[] names) => names
         .Select(name => entry.Attributes[name] is { Count: > 0 } attribute ? attribute[0]?.ToString() : null)
         .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? "";

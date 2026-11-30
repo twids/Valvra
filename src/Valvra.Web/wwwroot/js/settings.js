@@ -28,7 +28,11 @@
             const p = panel(content,t("Om Valvra"));
             hint(p,"Valvra " + (state.session.applicationVersion || "—"));
             p.append(node("p", state.session.build || "—", "audit-id"));
-            hint(p,t("Versionsinformationen kommer från den körande applikationen.")); return;
+            hint(p,t("Versionsinformationen kommer från den körande applikationen."));
+            const upgrade = node("a",t("Öppna uppgraderingsguiden"),"button");
+            upgrade.href = "/setup/upgrade";
+            p.append(upgrade);
+            return;
         }
         if (section === "certificates") {
             const rows = await api("/settings/certificates"); if (!ui.isCurrent()) return;
@@ -71,7 +75,8 @@
                 if (help) { const description = node("p", help, "hint"); description.id = input.id + "-help"; input.setAttribute("aria-describedby", description.id); parent.append(description); }
                 return input;
             }
-            bind(form, "server", t("Domänkontrollantens DNS-namn"), "text", true);
+            bind(form, "server", t("Domänkontrollantens DNS-namn"), "text", true,
+                t("För byte av server eller LDAPS-port behöver serveroperatören godkänna den nya anslutningen."));
             bind(form, "lookupBaseDn", t("Katalogens uppslagsbas"), "text", true,
                 t("Används för inloggning och gruppmedlemskap. Exempel: DC=example,DC=se."));
             bind(form, "userSearchBaseDn", t("Sökbas för personkonton (valfritt)"), "text", false,
@@ -117,6 +122,11 @@
                 await ui.render();
                 return t("Sparade inställningar har lästs in.");
             }
+            search.addEventListener("keydown", event => {
+                if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+                event.preventDefault();
+                perform(false);
+            });
             actions.append(test, save, reload);
             [test, save, reload].forEach(x => x.disabled = busy);
             let inputRevision = 0;

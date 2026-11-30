@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Valvra.Core;
 using Valvra.Infrastructure.Auditing;
 using Valvra.Infrastructure.Data;
@@ -16,6 +18,25 @@ public sealed class UpgradeContractTests
 {
     private static readonly Guid Installation = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid Id = Guid.Parse("22222222-2222-2222-2222-222222222222");
+    [Theory]
+    [InlineData("SqlServer", "20261005175119_IntegrityAndLicenseHistory", "20261014155449_AccessExclusions")]
+    [InlineData("PostgreSql", "20261005175321_IntegrityAndLicenseHistory", "20261014155601_AccessExclusions")]
+    public void PackagedUpgradeMatchesTheProviderMigration(string provider, string baseline, string target)
+    {
+        var options = new DbContextOptionsBuilder<VaultDbContext>();
+        if (provider == "SqlServer") options.UseSqlServer("Server=localhost;Database=unused", x => x.MigrationsAssembly("Valvra.Migrations.SqlServer"));
+        else options.UseNpgsql("Host=localhost;Database=unused", x => x.MigrationsAssembly("Valvra.Migrations.PostgreSql"));
+        using var db = new VaultDbContext(options.Options);
+        var generated = db.GetService<IMigrator>().GenerateScript(baseline, target, MigrationsSqlGenerationOptions.Idempotent)
+            .ReplaceLineEndings("\n").Trim();
+        var packaged = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "deploy", $"upgrade-access-exclusions-{provider.ToLowerInvariant()}.sql"))
+            .ReplaceLineEndings("\n").Trim();
+        // The PostgreSQL baseline guard belongs inside the generated transaction.
+        var statements = provider == "SqlServer" ? generated : generated["START TRANSACTION;".Length..].TrimStart();
+        Assert.Contains(baseline, packaged);
+        Assert.EndsWith(statements, packaged);
+    }
+
     [Theory]
     [InlineData("sv-SE")]
     [InlineData("ar-SA")]

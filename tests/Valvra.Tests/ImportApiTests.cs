@@ -78,4 +78,34 @@ public sealed class ImportApiTests
         Assert.Single(result!.Results); Assert.Equal("Denied",result.ErrorCode); Assert.Equal("row:3",result.FailedKey);
         Assert.DoesNotContain("NEVER-LOG-THIS",await response.Content.ReadAsStringAsync());
     }
+
+    [Theory]
+    [InlineData("group", TargetKind.Group)]
+    [InlineData("resource", TargetKind.Resource)]
+    public async Task ReuseOnlyReturnsVisibleChildrenAndNeverCreatesAShadowDestination(string kind, TargetKind targetKind)
+    {
+        await using var host = new TestWebHost();
+        using var admin = host.Client("user");
+        await host.AddCsrfAsync(admin);
+        var (parent, _) = await Destination(admin, true);
+        Task<Guid> NewChild() => kind == "group"
+            ? Create(admin, "/api/groups", new { name = "Shared name", parentId = parent })
+            : Create(admin, "/api/resources", new { name = "Shared name", groupId = parent });
+        var hidden = await NewChild();
+        await Create(admin, "/api/settings/exclusions", new { targetKind, targetId = hidden, provider = "ad", subjectId = "user" });
+        var batch = new ImportBatchRequest([new("destination", kind, parent.ToString(), "Shared name")]);
+        using var first = await admin.PostAsJsonAsync("/api/imports/batch", batch);
+        var denied = await first.Content.ReadFromJsonAsync<ImportBatchResult>();
+        Assert.Equal("Denied", denied!.ErrorCode);
+        Assert.Empty(denied.Results);
+        Assert.DoesNotContain(hidden.ToString(), await first.Content.ReadAsStringAsync());
+
+        var visible = await NewChild();
+        using var second = await admin.PostAsJsonAsync("/api/imports/batch", batch);
+        var accepted = await second.Content.ReadFromJsonAsync<ImportBatchResult>();
+        Assert.Null(accepted!.ErrorCode);
+        var match = Assert.Single(accepted.Results);
+        Assert.False(match.Created);
+        Assert.Equal(visible, match.Id);
+    }
 }

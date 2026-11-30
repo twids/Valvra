@@ -9,6 +9,26 @@ public sealed class LicenseRecipientTests{
  }
  private static VaultService Service(VaultServiceTests.Fixture f,Directory directory)=>new(new VaultOperations(f.Db,new AccessService(f.Db,f.Clock),f.Audit,f.Cipher,f.Clock,directory,f.Integrity),f.Integrity);
  private static Task<Guid> License(VaultServiceTests.Fixture f)=>f.Vault.SaveLicenseAsync(f.User,null,f.ResourceId,"Product","Vendor","",4,null,new("key",""),0,"test",default);
+ [Fact]
+ public async Task GrantsOwnersAndAssignmentsRequireTheExactResolvedRecipient()
+ {
+     await using var f = await VaultServiceTests.Fixture.CreateAsync();
+     var license = await License(f);
+     var vault = Service(f, new Directory { Mismatch = true });
+     await Assert.ThrowsAsync<AccessDeniedException>(() => vault.GrantAsync(f.User, new AccessGrant
+     {
+         TargetKind=TargetKind.Resource, TargetId=f.ResourceId, Provider="ad", SubjectId="recipient", Permissions=VaultPermission.Metadata
+     }, "test", default));
+     await Assert.ThrowsAsync<AccessDeniedException>(() => vault.AddOwnerAsync(f.User, new ResourceOwner
+     {
+         TargetKind=TargetKind.Resource, TargetId=f.ResourceId, Provider="ad", SubjectId="recipient"
+     }, "test", default));
+     await Assert.ThrowsAsync<AccessDeniedException>(() => vault.AssignLicenseAsync(f.User, new LicenseAssignment
+     {
+         LicenseId=license, UserProvider="ad", UserId="recipient", Seats=1
+     }, "test", default));
+     Assert.DoesNotContain(f.Transport.Events, x => x.Action is "Access.Grant" or "Owner.Add" or "License.Assign");
+ }
  [Fact]public async Task EditorCanSearchLicenseRecipientsButOutsiderCannotTriggerDirectorySearch(){
   await using var f=await VaultServiceTests.Fixture.CreateAsync();var id=await License(f);var directory=new Directory();var service=Service(f,directory);
   var people=await service.LicensePeopleAsync(f.User with{IsAccessAdministrator=false},id,"Alex",default);Assert.Equal("alex.one",Assert.Single(people).SamAccountName);

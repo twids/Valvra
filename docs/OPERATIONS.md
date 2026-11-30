@@ -35,6 +35,10 @@ The command removes a prepared checkpoint only if the database's exact hash stil
 
 ## Changing the installation
 
+If the service overrides `VALVRA_CONFIG_DIR`, include that actual protected configuration directory and its checkpoint in the coordinated backup, file-preservation and recovery steps wherever this guide refers to `App_Data`.
+
+For the build that introduces global content roles, follow the [upgrade from the 1.3.0 vault schema](GLOBAL-ROLES-UPGRADE.md). The extracted package contains a reviewed-script workflow for SQL Server and PostgreSQL. In builds with the upgrade guide, open **Administration → About Valvra → Open upgrade guide**, select the path specified by the target package, and print the guide before stopping IIS.
+
 ### Update to 1.3.0
 
 Use `Valvra-1.3.0-win-x64.zip` and the complete [in-place upgrade checklist](#in-place-upgrade-checklist). The UX overhaul requires **no database schema changes or data conversion** from 1.2.4; earlier supported version paths below remain applicable. Keep the same Windows installation, databases, service identity, `App_Data`, protected configuration, checkpoints and certificates. Do not rerun setup.
@@ -131,7 +135,7 @@ On the server, as an authorized operator:
 C:\inetpub\Valvra\Valvra.Web.exe --initialize-setup
 ```
 
-Open `/setup`, enter the new one-time code and fill in the settings. The wizard does not return previous passwords or private configuration to the browser. Restart the application pool after saving. Reconfiguration replaces the saved configuration; therefore, retain existing settings and previous key identifiers in protected operator documentation.
+Open `/setup`, choose **Change existing configuration**, enter the new one-time code and fill in the settings. The wizard does not return previous passwords or private configuration to the browser. Restart the application pool after saving. Reconfiguration replaces the saved configuration; therefore, retain existing settings and previous key identifiers in protected operator documentation.
 
 ## Certificate rotation
 

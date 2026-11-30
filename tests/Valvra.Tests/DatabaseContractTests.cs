@@ -27,6 +27,22 @@ public sealed class DatabaseContractTests
 {
     [RequiresDatabase("SqlServer")]
     [Trait("Category", "Database")]
+    public async Task ServerSetupProvisionsAndUpgradesSqlServer()
+    {
+        await using var fixture = await DatabaseFixture.CreateAsync("SqlServer", provision: false);
+        await fixture.ExerciseSetupAsync();
+    }
+
+    [RequiresDatabase("PostgreSql")]
+    [Trait("Category", "Database")]
+    public async Task ServerSetupProvisionsAndUpgradesPostgreSql()
+    {
+        await using var fixture = await DatabaseFixture.CreateAsync("PostgreSql", provision: false);
+        await fixture.ExerciseSetupAsync();
+    }
+
+    [RequiresDatabase("SqlServer")]
+    [Trait("Category", "Database")]
     public Task SqlServerMigrationAndAppendOnlyAuditContract() => RunAsync("SqlServer");
 
     [RequiresDatabase("PostgreSql")]
@@ -36,7 +52,18 @@ public sealed class DatabaseContractTests
     private static async Task RunAsync(string provider)
     {
         await using var f = await DatabaseFixture.CreateAsync(provider);
-        await using var db = f.Db(); await db.Database.MigrateAsync();
+        await using var db = f.Db();
+        var sqlServer = provider == "SqlServer";
+        var baseline = sqlServer ? "20261005175119_IntegrityAndLicenseHistory" : "20261005175321_IntegrityAndLicenseHistory";
+        var target = sqlServer ? "20261014155449_AccessExclusions" : "20261014155601_AccessExclusions";
+        await db.Database.MigrateAsync(baseline);
+        var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "deploy", $"upgrade-access-exclusions-{provider.ToLowerInvariant()}.sql"));
+        // GO is a SQL Server client batch delimiter, not a server statement.
+        if (sqlServer) script = script.ReplaceLineEndings("\n").Replace("\nGO\n", "\n", StringComparison.Ordinal);
+        await db.Database.ExecuteSqlRawAsync(script);
+        await db.Database.ExecuteSqlRawAsync(script);
+        Assert.Contains(target, await db.Database.GetAppliedMigrationsAsync());
+        await db.Database.MigrateAsync();
         Assert.False((await db.Database.GetPendingMigrationsAsync()).Any());
         using var signer = new TestAuditSigner();
         var transport = new DatabaseAuditTransport(f.AuditOptions, signer);
@@ -182,7 +209,7 @@ internal sealed class DatabaseFixture : IAsyncDisposable
     private string runtimeRole = "";
     public AuditDatabaseOptions AuditOptions { get; private set; } = new();
 
-    public static async Task<DatabaseFixture> CreateAsync(string provider)
+    public static async Task<DatabaseFixture> CreateAsync(string provider, bool provision = true)
     {
         var f = new DatabaseFixture { provider = provider };
         f.serverConnection = Environment.GetEnvironmentVariable(provider == "SqlServer" ? "VALVRA_TEST_SQLSERVER" : "VALVRA_TEST_POSTGRESQL")!;
@@ -191,6 +218,7 @@ internal sealed class DatabaseFixture : IAsyncDisposable
         f.writerName = "valvra_test_w_" + suffix; f.readerName = "valvra_test_r_" + suffix;
         f.writerRole = "valvra_test_wrole_" + suffix; f.readerRole = "valvra_test_rrole_" + suffix;
         f.runtimeRole = "valvra_test_arole_" + suffix;
+        if (!provision) return f;
         var password = "V!a1" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         try
         {
@@ -239,6 +267,95 @@ internal sealed class DatabaseFixture : IAsyncDisposable
         if (provider == "SqlServer") options.UseSqlServer(vaultConnection, x => x.MigrationsAssembly("Valvra.Migrations.SqlServer"));
         else options.UseNpgsql(vaultConnection, x => x.MigrationsAssembly("Valvra.Migrations.PostgreSql"));
         return new(options.Options);
+    }
+
+    public async Task ExerciseSetupAsync()
+    {
+        var password = "V!a1" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        bool sql = provider == "SqlServer";
+        string Admin(string database) => sql
+            ? new SqlConnectionStringBuilder(serverConnection) { InitialCatalog = database }.ConnectionString
+            : new NpgsqlConnectionStringBuilder(serverConnection) { Database = database, Pooling = false }.ConnectionString;
+        serverConnection = Admin(sql ? "master" : "postgres");
+        vaultConnection = Admin(vaultName);
+        var auditConnection = Admin(auditName);
+        await ExecuteAsync(serverConnection, sql
+            ? $"CREATE LOGIN [{writerName}] WITH PASSWORD='{password}', CHECK_POLICY=OFF"
+            : $"CREATE ROLE {writerName} LOGIN PASSWORD '{password}'");
+        var vault = new OperatorDatabase(provider, vaultConnection, vaultName, "test", writerName);
+        var audit = new OperatorDatabase(provider, auditConnection, auditName, "test", writerName);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await vault.PrepareFreshAsync(audit: false, apply: false);
+            await audit.PrepareFreshAsync(audit: true, apply: false);
+            await vault.PrepareFreshAsync(audit: false, apply: true);
+            await audit.PrepareFreshAsync(audit: true, apply: true);
+        }
+        var runtime = sql
+            ? new SqlConnectionStringBuilder(auditConnection) { IntegratedSecurity = false, UserID = writerName, Password = password }.ConnectionString
+            : new NpgsqlConnectionStringBuilder(auditConnection) { Username = writerName, Password = password }.ConnectionString;
+        var options = new AuditDatabaseOptions { Provider = provider, WriterConnectionString = runtime, ReaderConnectionString = runtime };
+        await SetupValidator.CheckPermissionsAsync(options, true, default);
+        await SetupValidator.CheckPermissionsAsync(options, false, default);
+        await using var db = Db();
+        await db.Database.MigrateAsync(db.Database.GetMigrations().Single(id => id.EndsWith("_IntegrityAndLicenseHistory", StringComparison.Ordinal)));
+        await vault.UpgradeAsync(apply: false);
+        Assert.Single(await db.Database.GetPendingMigrationsAsync());
+        await vault.UpgradeAsync(apply: true);
+        await vault.UpgradeAsync(apply: true);
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        // An interrupted grant step must be repairable on the next upgrade run,
+        // even when there are no pending migrations and the table is not Exclusions.
+        await ExecuteAsync(vaultConnection, sql
+            ? $"REVOKE SELECT ON dbo.[Groups] FROM [{writerName}]"
+            : $"REVOKE SELECT ON public.\"Groups\" FROM {writerName}");
+        var vaultRuntime = sql
+            ? new SqlConnectionStringBuilder(vaultConnection) { IntegratedSecurity = false, UserID = writerName, Password = password }.ConnectionString
+            : new NpgsqlConnectionStringBuilder(vaultConnection) { Username = writerName, Password = password }.ConnectionString;
+        async Task CheckVault(string connection)
+        {
+            await using var context = SetupValidator.Db(provider, connection);
+            await SetupValidator.CheckVaultPermissionsAsync(context, default);
+        }
+        await Assert.ThrowsAsync<VaultValidationException>(() => CheckVault(vaultRuntime));
+        await MustDenyAsync(vaultRuntime, sql ? "SELECT TOP (1) * FROM dbo.[Groups]" : "SELECT * FROM public.\"Groups\" LIMIT 1");
+        await vault.UpgradeAsync(apply: true);
+        await CheckVault(vaultRuntime);
+        await Assert.ThrowsAsync<VaultValidationException>(() => CheckVault(vaultConnection));
+        var history = sql ? "OBJECT::dbo.[__EFMigrationsHistory]" : "TABLE public.\"__EFMigrationsHistory\"";
+        var principal = sql ? $"[{writerName}]" : writerName;
+        string[] historyWrites = sql
+            ? [$"INSERT ON {history}", $"UPDATE ON {history}", $"DELETE ON {history}", $"UPDATE ON {history} ([ProductVersion])"]
+            : [$"INSERT ON {history}", $"UPDATE ON {history}", $"DELETE ON {history}", $"TRUNCATE ON {history}",
+                $"INSERT (\"MigrationId\") ON {history}", $"UPDATE (\"ProductVersion\") ON {history}"];
+        foreach (var permission in historyWrites)
+        {
+            await ExecuteAsync(vaultConnection, $"GRANT {permission} TO {principal}");
+            var error = await Assert.ThrowsAsync<VaultValidationException>(() => CheckVault(vaultRuntime));
+            Assert.Contains("__EFMigrationsHistory", error.Message, StringComparison.Ordinal);
+            await ExecuteAsync(vaultConnection, $"REVOKE {permission} FROM {principal}");
+        }
+        await CheckVault(vaultRuntime);
+        await ExecuteAsync(vaultRuntime, sql ? "SELECT TOP (1) * FROM dbo.[Groups]" : "SELECT * FROM public.\"Groups\" LIMIT 1");
+        db.Groups.Add(new() { Id = Guid.NewGuid(), Name = "Preserved group" });
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => vault.PrepareFreshAsync(audit: false, apply: true));
+        Assert.Equal("Preserved group", (await db.Groups.SingleAsync()).Name);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => audit.UpgradeAsync(apply: true));
+        if (sql)
+        {
+            await ExecuteAsync(vaultConnection, $"GRANT CREATE TABLE TO [{writerName}]");
+            await Assert.ThrowsAsync<VaultValidationException>(() => CheckVault(vaultRuntime));
+            await ExecuteAsync(vaultConnection, $"REVOKE CREATE TABLE FROM [{writerName}]; GRANT ALTER ON SCHEMA::dbo TO [{writerName}]");
+            await Assert.ThrowsAsync<VaultValidationException>(() => CheckVault(vaultRuntime));
+        }
+        else
+        {
+            await ExecuteAsync(vaultConnection, $"GRANT CREATE ON SCHEMA public TO {writerName}");
+            await Assert.ThrowsAsync<VaultValidationException>(() => CheckVault(vaultRuntime));
+            await ExecuteAsync(vaultConnection, $"REVOKE CREATE ON SCHEMA public FROM {writerName}; CREATE ROLE {readerRole}; ALTER TABLE public.\"Groups\" OWNER TO {readerRole}; GRANT {readerRole} TO {writerName}");
+            await Assert.ThrowsAsync<VaultValidationException>(() => CheckVault(vaultRuntime));
+        }
     }
     public async Task MustDenyAsync(string connection, string sql) =>
         await Assert.ThrowsAnyAsync<DbException>(() => ExecuteAsync(connection, sql));

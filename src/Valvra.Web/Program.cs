@@ -16,8 +16,20 @@ using Valvra.Web.Administration;
 using Valvra.Web.Diagnostics;
 using System.Diagnostics;
 
-var builder = WebApplication.CreateBuilder(args);
+if (OperatingSystem.IsWindows() && string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "Valvra.Setup", StringComparison.OrdinalIgnoreCase))
+{
+    Environment.ExitCode = await ServerSetup.RunAsync(args);
+    return;
+}
+
 var configurationDirectory = Environment.GetEnvironmentVariable("VALVRA_CONFIG_DIR") ?? Path.Combine(AppContext.BaseDirectory, "App_Data");
+if (args.Contains("--initialize-setup", StringComparer.Ordinal))
+{
+    // Local setup can run elevated. It only needs to create the one-time code.
+    Console.WriteLine("Valvra installation code (keep private): " + new SetupConfigurationStore(configurationDirectory).Initialize());
+    return;
+}
+var builder = WebApplication.CreateBuilder(args);
 // SelfLog text may include exception messages: report sink trouble without its contents.
 Serilog.Debugging.SelfLog.Enable(_ => Console.Error.WriteLine("Valvra diagnostic log write failed. Check disk space and log directory permissions."));
 ApplicationDiagnostics diagnostics;
@@ -37,11 +49,6 @@ try
 {
     diagnostics.Lifecycle("Starting");
     var installation = new SetupConfigurationStore(configurationDirectory);
-    if (args.Contains("--initialize-setup", StringComparer.Ordinal))
-    {
-        Console.WriteLine("Valvra installation code (keep private): " + installation.Initialize());
-        return;
-    }
     using (var saved = installation.Load()) { if (saved is not null) builder.Configuration.AddJsonStream(saved); }
     builder.Services.AddSingleton(installation);
     builder.Services.AddSingleton(diagnostics);
@@ -194,7 +201,7 @@ try
     });
     app.MapRazorPages();
     app.MapVaultApi();
-    app.MapSetupApi();
+    app.MapSetupApi(installedAtStartup);
     app.MapSettingsApi();
     app.Run();
 }

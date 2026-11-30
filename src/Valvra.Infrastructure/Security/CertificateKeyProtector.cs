@@ -20,7 +20,7 @@ public sealed class CertificateKeyProtector(KeyProtectionOptions options) : IKey
             throw new CryptographicException("Active encryption certificate is not valid at the current time.");
         using var rsa = certificate.GetRSAPublicKey() ?? throw new CryptographicException("RSA certificate required.");
         if (rsa.KeySize < 3072) throw new CryptographicException("RSA key must be at least 3072 bits.");
-        return rsa.Encrypt(key.ToArray(), RSAEncryptionPadding.OaepSHA256);
+        return rsa.Encrypt(key, RSAEncryptionPadding.OaepSHA256);
     }
 
     public byte[] Unwrap(string keyId, ReadOnlySpan<byte> wrappedKey)

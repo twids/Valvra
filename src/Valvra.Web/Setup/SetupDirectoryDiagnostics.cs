@@ -13,7 +13,7 @@ public static class SetupDirectoryDiagnostics
             if (current is PlatformNotSupportedException)
                 return "Active Directory-kontrollen kräver att Valvra körs på Windows.";
             if (current is AccessDeniedException)
-                return "Ditt Windows-inloggade personkonto hittades inte inom katalogens sökbas eller är inaktiverat. Kontrollera sökbasen och vilket personkonto du loggat in med.";
+                return "Kontrollera att ditt personkonto finns inom sökbasen, är aktiverat och inte har löpt ut. IIS-kontot behöver kunna läsa kontots utgångsdatum.";
             var code = current switch
             {
                 LdapException ldap => ldap.ErrorCode,

@@ -1,5 +1,13 @@
 # Databases and Windows Auth
 
+## Server setup account
+
+Start `Valvra.Setup.exe` on the IIS server as the Windows identity authorized for schema maintenance. Its name is shown before setup. SQL Server uses Integrated Security. PostgreSQL requires TLS with a trusted matching certificate and SSPI/GSS mapping for the operator. Set `VALVRA_SETUP_PGUSER` in the launching shell if the operator maps to a different PostgreSQL role. Provision the separate PostgreSQL runtime login before installation. On an upgrade with an implicit PostgreSQL runtime username, set `VALVRA_SETUP_PG_RUNTIME` to the service's mapped role.
+
+For a new site, the executable supports two dedicated databases on one SQL Server instance or PostgreSQL server. It can use empty databases or create missing ones when the operator has database creation rights. The operator needs schema and grant rights in each target. SQL Server additionally requires permission to create the Windows login if it does not yet exist. Setup grants table-level runtime rights in the vault and SELECT/INSERT on audit. On PostgreSQL the audit grants apply directly to the runtime login within that database. The web wizard then verifies the effective runtime permissions and the directory settings.
+
+For an existing site, setup reads `installation.bin` on the original Windows server and uses only the vault target and connection options. It authenticates the operator separately, checks that the installed migration history matches the package and applies pending migrations. It reapplies SELECT, INSERT, UPDATE and DELETE on the mapped vault tables to the runtime account, including new tables; a retry can therefore repair an interrupted grant step. SQL Server requires an existing database user mapped to the runtime login. The audit database is preserved during this upgrade.
+
 ## Connection model
 
 Windows SSO identifies the web user. Database operations run as **the service's Windows identity**, rather than the web user. User permissions are always determined in Valvra. Kerberos delegation of users to the database is neither required nor configured.
@@ -20,24 +28,38 @@ PostgreSQL can use password authentication or SSPI/GSSAPI with the service's Win
 
 ## Vault database runtime permissions
 
-The runtime identity needs SELECT, INSERT, UPDATE and DELETE on Valvra's tables, plus SELECT on the migration history. It must not own the database, create/alter schemas or be an administrator. Create the schema using the migration account first. SQL Server example, after creating the login and database user:
+The runtime identity needs SELECT, INSERT, UPDATE and DELETE on Valvra's application tables and SELECT on `__EFMigrationsHistory`. Only the migration account may write to the history table. Use a runtime identity without ownership, administrative rights or schema modification rights. Create the schema using the migration account first. On SQL Server, run the following after creating the login and database user in the dedicated Valvra database.
 
 ```sql
 USE [Valvra];
 CREATE ROLE valvra_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::dbo TO valvra_runtime;
--- The dbo schema must contain only Valvra's tables in this dedicated database.
+DENY INSERT, UPDATE, DELETE ON OBJECT::dbo.[__EFMigrationsHistory] TO valvra_runtime;
 ALTER ROLE valvra_runtime ADD MEMBER [EXAMPLE\svcValvra$];
 ```
 
-For PostgreSQL, after running migrations and creating the `valvra_runtime` role:
+For an existing SQL Server role with the schema-wide grant, apply the same `DENY` to the history table. Revoke any explicit column-level UPDATE grants on this table from the account and its roles, since column grants can override a table-level denial. TRUNCATE requires ALTER on the table.
+
+For PostgreSQL, run the following after applying migrations and creating the `valvra_runtime` role.
 
 ```sql
 GRANT CONNECT ON DATABASE valvra TO valvra_runtime;
 GRANT USAGE ON SCHEMA public TO valvra_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO valvra_runtime;
--- No identity sequences are needed: records use application-generated UUIDs.
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+    public."Groups", public."Resources", public."Grants", public."Exclusions",
+    public."Owners", public."Secrets", public."SecretVersions", public."Licenses",
+    public."LicenseVersions", public."Assignments", public."Audit" TO valvra_runtime;
+GRANT SELECT ON TABLE public."__EFMigrationsHistory" TO valvra_runtime;
 ```
+
+To repair a PostgreSQL role that previously received DML on all tables, revoke its write permissions on the history table.
+
+```sql
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE
+    ON TABLE public."__EFMigrationsHistory" FROM valvra_runtime;
+```
+
+If the account receives write access through `PUBLIC` or another role it inherits or can assume, revoke the grants from those sources as well. Remove any remaining column-level INSERT or UPDATE grants. Rerun the setup database check with the runtime identity after correcting its permissions.
 
 ## Audit database service account
 

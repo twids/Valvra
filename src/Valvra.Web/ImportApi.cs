@@ -46,23 +46,15 @@ public static class ImportApi
                         var kind = operation.Kind == "secret" ? TargetKind.Resource : TargetKind.Group;
                         await access.RequireAsync(actor, kind, target, VaultPermission.Metadata | VaultPermission.Modify, ct);
                         Guid id; var created = true;
-                        if (operation.Kind == "group")
+                        if (operation.Kind is "group" or "resource")
                         {
                             await access.RequireAsync(actor, TargetKind.Group, target, VaultPermission.ManageAccess, ct);
-                            var siblings = await db.Groups.AsNoTracking().Where(x => x.ParentId == target).Select(x => new {x.Id,x.Name}).ToListAsync(ct);
-                            var matches = siblings.Where(x => Key(x.Name) == Key(operation.Name)).Take(2).ToArray();
-                            if (matches.Length > 1) throw new VaultValidationException("Tvetydig importdestination.");
-                            created = matches.Length == 0;
-                            id = created ? await vault.CreateGroupAsync(actor, operation.Name, target, ctx.TraceIdentifier, ct) : matches[0].Id;
-                        }
-                        else if (operation.Kind == "resource")
-                        {
-                            await access.RequireAsync(actor, TargetKind.Group, target, VaultPermission.ManageAccess, ct);
-                            var siblings = await db.Resources.AsNoTracking().Where(x => x.GroupId == target).Select(x => new {x.Id,x.Name}).ToListAsync(ct);
-                            var matches = siblings.Where(x => Key(x.Name) == Key(operation.Name)).Take(2).ToArray();
-                            if (matches.Length > 1) throw new VaultValidationException("Tvetydig importdestination.");
-                            created = matches.Length == 0;
-                            id = created ? await vault.CreateResourceAsync(actor, target, operation.Name, ctx.TraceIdentifier, ct) : matches[0].Id;
+                            var childKind = operation.Kind == "group" ? TargetKind.Group : TargetKind.Resource;
+                            var existing = await ExistingDestinationAsync(db, access, actor, childKind, target, operation.Name, ct);
+                            created = existing is null;
+                            id = existing ?? (childKind == TargetKind.Group
+                                ? await vault.CreateGroupAsync(actor, operation.Name, target, ctx.TraceIdentifier, ct)
+                                : await vault.CreateResourceAsync(actor, target, operation.Name, ctx.TraceIdentifier, ct));
                         }
                         else
                         {
@@ -86,5 +78,26 @@ public static class ImportApi
                 return Results.Ok(new ImportBatchResult(results));
             })).RequireAuthorization().WithMetadata(new RequestSizeLimitAttribute(2 * 1024 * 1024));
     }
+    private static async Task<Guid?> ExistingDestinationAsync(VaultDbContext db, AccessService access, Actor actor,
+        TargetKind kind, Guid parent, string name, CancellationToken ct)
+    {
+        var siblings = kind == TargetKind.Group
+            ? await db.Groups.AsNoTracking().Where(x => x.ParentId == parent).Select(x => new { x.Id, x.Name }).ToListAsync(ct)
+            : await db.Resources.AsNoTracking().Where(x => x.GroupId == parent).Select(x => new { x.Id, x.Name }).ToListAsync(ct);
+        var key = Key(name);
+        Guid? visible = null;
+        var nameInUse = false;
+        foreach (var child in siblings.Where(x => Key(x.Name) == key))
+        {
+            nameInUse = true;
+            if (!(await access.EffectiveAsync(actor, kind, child.Id, ct)).HasFlag(VaultPermission.Metadata)) continue;
+            if (visible.HasValue) throw new VaultValidationException("Tvetydig importdestination.");
+            visible = child.Id;
+        }
+        // Never redirect secrets into a new sibling when the named destination is hidden.
+        if (nameInUse && visible is null) throw new AccessDeniedException();
+        return visible;
+    }
+
     private static string Key(string value) => value.Trim().Normalize(NormalizationForm.FormC).ToLowerInvariant();
 }
