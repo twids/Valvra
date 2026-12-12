@@ -33,6 +33,16 @@ test('errors persist until dismissed and render hostile text as text', async ({p
     await expect(page.locator('#page-error')).toBeHidden();
 });
 
+test('changing pages clears the previous page error', async ({page}) => {
+    await page.goto('/');
+    await page.getByRole('link',{name:'License overview',exact:true}).waitFor();
+    await page.route('**/api/groups', route => route.fulfill({status:503,json:{error:'Refresh failed'}}));
+    await page.getByRole('button',{name:'Refresh',exact:true}).click();
+    await expect(page.locator('#page-error')).toContainText('Refresh failed');
+    await page.getByRole('link',{name:'License overview',exact:true}).click();
+    await expect(page.locator('#page-error')).toBeEmpty();
+});
+
 test('audit table is named for Events after a dialog has closed', async ({page}) => {
     await page.goto('/');
     await page.getByRole('link',{name:'Open resource · Databasplattform',exact:true}).click();

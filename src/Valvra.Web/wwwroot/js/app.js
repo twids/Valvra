@@ -86,10 +86,16 @@
     const date = value => value ? new Date(value).toLocaleString(i18n.locale) : "—";
     const calendarDate=value=>{const valueDate=new Date(value);return valueDate.getFullYear()+"-"+String(valueDate.getMonth()+1).padStart(2,"0")+"-"+String(valueDate.getDate()).padStart(2,"0");};
     const rights = value => [[1, "Metadata"], [2, t("Läsa")], [4, t("Ändra")], [8, t("Behörigheter")], [16, "LDAP-test"]].filter(([bit]) => value & bit).map(([, name]) => name).join(", ");
-    function clearNotice() { clearTimeout(noticeTimer); $("notice").hidden = true; }
+    function clearNotice() {
+        clearTimeout(noticeTimer);
+        for (const id of ["notice", "page-error"]) {
+            $(id).hidden = true;
+            $(id).replaceChildren();
+        }
+    }
     function notice(message, error = false) {
         clearNotice();
-        const target = $(error ? "page-error" : "notice"); $(error ? "notice" : "page-error").hidden = true;
+        const target = $(error ? "page-error" : "notice");
         const text = node("span", message);
         const dismiss = button(t("Stäng meddelande"), () => { target.hidden = true; focusHeading(); }, "quiet");
         target.replaceChildren(text, dismiss); target.hidden = false;
@@ -180,11 +186,17 @@
         const update=()=>{const seconds=Math.max(0,Math.min(30,Math.ceil((30000-(Date.now()-started))/1000)));remaining.textContent=t("Fälten töms om {seconds} sekunder.",{seconds});if(seconds===0)closeDialog();};
         update();countdownTimer=setInterval(update,1000);secretTimer=setTimeout(closeDialog,30000);
     }
+    function markSensitive(input) {
+        input.dataset.sensitive = "true";
+        input.spellcheck = false;
+        input.setAttribute("autocorrect", "off");
+        input.setAttribute("autocapitalize", "off");
+    }
     function field(parent, label, type = "text", value = "", required = false) {
         const id = "field-" + crypto.randomUUID(); const l = node("label"); l.append(node("span", label)); if (required) l.append(node("span", t(" (obligatoriskt)"))); l.htmlFor = id;
         const input = type === "textarea" ? node("textarea") : node("input"); input.id = id;
         if (type !== "textarea") input.type = type; input.value = value ?? ""; input.required = required; input.autocomplete = "off";
-        if (type === "password" || type === "textarea") input.dataset.sensitive = "true";
+        if (type === "password" || type === "textarea") markSensitive(input);
         input.addEventListener("input", () => { updateSecretSubmitState(); input.removeAttribute("aria-invalid"); });
         parent.append(l, input); return input;
     }
@@ -467,6 +479,10 @@
                     if (!offset && !page.hasMore) status.textContent = resources.length || page.items.length
                         ? t("{count} träffar.", {count:resources.length + page.items.length}) : t("Inga träffar");
                     else status.textContent = t("Konton och licenser");
+                    const feedback = node("div", undefined, "hint");
+                    feedback.id = "copy-feedback";
+                    feedback.setAttribute("aria-live", "polite");
+                    list.append(feedback);
                     if (page.items.length) table(list, [t("Kontotitel eller produktnamn"), t("Typ"), t("Resurs"), t("Åtgärder")],
                         page.items.map(hit => contentHitRow(hit, resourcesById.get(hit.resourceId), groupsById, true))).classList.add("mobile-records");
                     if (offset && !page.items.length) {
@@ -799,7 +815,7 @@
             else table(body, [t("Konto"), "Version", t("Åtgärder")], visibleSecrets.map(secret => {
                 const actions = node("div", undefined, "actions");
                 if (has(2)) {
-                    actions.append(copyButton(secret), button(t("Visa"), () => revealSecret(secret)));
+                    actions.append(copyButton(secret), revealButton(t("Visa"), revealSecret, secret));
                 }
                 const secondary=[];
                 if (has(4)) secondary.push(button(t("Ändra"), () => secretDialog(secret)));
@@ -939,7 +955,7 @@
             title = field(body, t("Benämning"), "text", secret?.title || "", true); title.maxLength = 200;
             if(secret) change=select(body,t("Lösenord och hemliga fält"),[["0",t("Behåll befintliga värden")],["1",t("Ersätt alla hemliga fält")]],"0");
             const replacement=node("div");body.append(replacement);
-            username = field(replacement, t("Användarnamn"), "text"); username.dataset.sensitive = "true"; username.maxLength = 512;
+            username = field(replacement, t("Användarnamn"), "text"); markSensitive(username); username.maxLength = 512;
             password = field(replacement, t("Lösenord"), "password","",true); password.maxLength = 65536;
             const generationStatus = node("p",undefined,"hint");
             generationStatus.setAttribute("role","status");
@@ -973,10 +989,26 @@
                 profile=select(body,t("LDAP-testprofil"),[["",t("Ingen")],...profiles],secret?.ldapProfileId || "");
             }
     }
-    async function revealSecret(secret, version) {
+    function revealButton(label, reveal, item, version) {
+        const source = button(label, () => reveal(item, version, source));
+        return source;
+    }
+    function disclosureGuard(source) {
         const epoch = ++dialogEpoch;
-        const payload = await api(`/secrets/${secret.id}/reveal`, { version: version ?? null });
-        if (!canDisplay(epoch)) return;
+        return () => canDisplay(epoch) && (!source || source.isConnected);
+    }
+    async function readDisclosure(path, body, current) {
+        try {
+            const payload = await api(path, body);
+            if (current()) return payload;
+        } catch (error) {
+            if (current()) throw error;
+        }
+    }
+    async function revealSecret(secret, version, source) {
+        const current = disclosureGuard(source);
+        const payload = await readDisclosure(`/secrets/${secret.id}/reveal`, { version: version ?? null }, current);
+        if (!payload || !current()) return;
         const body = dialog(secret.title + (version ? ` · version ${version}` : ""),undefined,undefined,version?{back:()=>historyDialog(secret)}:{});
         revealedDialog = true;
         [ [t("Användarnamn"), payload.username], [t("Lösenord"), payload.password], [t("Anteckningar"), payload.notes] ].forEach(([label, value]) => { const input = field(body, label, "textarea", value); input.readOnly = true; input.classList.add("secret-value"); });
@@ -985,26 +1017,46 @@
     }
     function copyButton(secret, label = t("Kopiera"), context = secret.title) {
         let reset;
+        function setLabel(text) {
+            i18n.setText(copy, text);
+            copy.setAttribute("aria-label", text + " · " + context);
+        }
         const copy = button(label, async () => {
-            if (!await copySecret(secret) || !copy.isConnected) return;
-            i18n.setText(copy,t("Kopierat"));
-            copy.setAttribute("aria-label",t("Kopierat")+" · "+context);
             clearTimeout(reset);
-            reset=setTimeout(()=>{
-                i18n.setText(copy,label);
-                copy.setAttribute("aria-label",label+" · "+context);
-            },2500);
+            setLabel(t("Kopierar…"));
+            copy.setAttribute("aria-busy", "true");
+            let copied = false;
+            try {
+                copied = await copySecret(secret, copy);
+            } finally {
+                copy.removeAttribute("aria-busy");
+                setLabel(copied ? t("Kopierat") : label);
+                if (copied) reset = setTimeout(() => setLabel(label), 2500);
+            }
         },"copy-action");
         copy.setAttribute("aria-label", label + " · " + context);
         return copy;
     }
-    async function copySecret(secret) {
-        const epoch = ++dialogEpoch;
-        const payload = await api(`/secrets/${secret.id}/reveal`, { copy: true });
-        if (!canDisplay(epoch)) return;
+    async function copySecret(secret, source) {
+        const current = disclosureGuard(source);
+        const feedback = $("copy-feedback");
+        if (feedback) {
+            feedback.textContent = "";
+            $("dialog-error").textContent = "";
+        }
+        const payload = await readDisclosure(`/secrets/${secret.id}/reveal`, { copy: true }, current);
+        if (!payload || !current()) return;
         try { await navigator.clipboard.writeText(payload.password); }
-        catch { if (canDisplay(epoch)) throw new Error(t("Kunde inte kopiera till urklipp. Välj Visa för att läsa lösenordet.")); return; }
-        notice(t("Lösenordet har kopierats. Töm urklipp när du är klar."));
+        catch {
+            if (!current()) return;
+            throw new Error(source && secret.kind === "account"
+                ? t("Kunde inte kopiera till urklipp. Öppna kontot och välj Visa för att läsa lösenordet.")
+                : t("Kunde inte kopiera till urklipp. Välj Visa för att läsa lösenordet."));
+        }
+        if (!current()) return;
+        const message = t("Lösenordet har kopierats. Töm urklipp när du är klar.");
+        if (feedback) feedback.textContent = message;
+        else notice(message);
         return true;
     }
     function deleteSecret(secret) {
@@ -1027,7 +1079,7 @@
         const {body,value:versions}=loaded;
         historyTable(body,versions,(version,current) => {
             const actions = node("div", undefined, "actions");
-            if (has(2)) actions.append(button(t("Visa"), () => revealSecret(secret, version.version)));
+            if (has(2)) actions.append(revealButton(t("Visa"), revealSecret, secret, version.version));
             if (has(2) && has(4) && !current) actions.append(button(t("Återställ"), () => {
                 const confirmation = dialog(t("Återställ tidigare version"), t("Återställ"), async () => { await api(`/secrets/${secret.id}/restore`, { version: version.version, revision: secret.revision }); await render(); },{back:()=>historyDialog(secret)});
                 confirmation.append(node("p", t("Version {version} blir en ny aktuell version. Återställningen auditeras.", {version: version.version})));
@@ -1236,7 +1288,7 @@
         if (!licenses.length) { empty(parent, t("Inga licenser ännu"), t((scoped?has(4):(state.licenseResources||state.resources).some(x=>(x.permissions&5)===5))?"Registrera programlicenser, platser och giltighetstid.":"Det finns inga licenser här ännu. En person med ändringsrätt kan lägga till dem.")); return; }
         table(parent, [t("Produkt"), t("Platser"), t("Giltig till"), t("Åtgärder")], licenses.map(license => {
             const resource = (state.licenseResources||state.resources).find(x => x.id === license.resourceId); const actions = node("div", undefined, "actions");
-            if (resource?.permissions & 2) actions.append(button(t("Visa nyckel"), () => revealLicense(license)));
+            if (resource?.permissions & 2) actions.append(revealButton(t("Visa nyckel"), revealLicense, license));
             const secondary=[];
             if (resource?.permissions & 4) secondary.push(button(t("Ändra"), () => licenseDialog(license)));
             secondary.push(button(t("Tilldelningar"), () => assignmentDialog(license, resource)),button(t("Historik"), () => licenseHistory(license, resource)));
@@ -1385,10 +1437,10 @@
                 hint(body, t("Metadata kan ändras utan att läsa nyckeln. Ersättning och tömning skapar en ny krypterad version; tidigare värden bevaras i historiken."));
             }else hint(body,t("Licensnyckeln sparas krypterad. Läsrätt krävs för att visa den efteråt."));
     }
-    async function revealLicense(license, version) {
-        const epoch = ++dialogEpoch;
-        const payload = await api(`/licenses/${license.id}/reveal`, { version: version ?? null });
-        if (!canDisplay(epoch)) return;
+    async function revealLicense(license, version, source) {
+        const current = disclosureGuard(source);
+        const payload = await readDisclosure(`/licenses/${license.id}/reveal`, { version: version ?? null }, current);
+        if (!payload || !current()) return;
         const body = dialog(t("Licensnyckel · ") + license.product + (version ? ` · version ${version}` : ""),undefined,undefined,version?{back:()=>licenseHistory(license,(state.licenseResources||state.resources).find(x=>x.id===license.resourceId))}:{});
         revealedDialog = true;
         const key = field(body, t("Licensnyckel"), "textarea", payload.licenseKey); key.readOnly = true;
@@ -1401,7 +1453,7 @@
         const {body,value:versions}=loaded;
         historyTable(body,versions,(version,current) => {
             const actions = node("div", undefined, "actions");
-            if (resource?.permissions & 2) actions.append(button(t("Visa"), () => revealLicense(license, version.version)));
+            if (resource?.permissions & 2) actions.append(revealButton(t("Visa"), revealLicense, license, version.version));
             if ((resource?.permissions & 6) === 6 && !current) actions.append(button(t("Återställ"), () => {
                 const confirmation = dialog(t("Återställ licensversion"), t("Återställ"), async () => { await api(`/licenses/${license.id}/restore`, { version: version.version, revision: license.revision }); await render(); },{back:()=>licenseHistory(license,resource)});
                 hint(confirmation, t("Version {version} sparas som en ny version. Nuvarande metadata behålls.", {version: version.version}));

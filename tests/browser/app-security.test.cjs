@@ -137,6 +137,26 @@ test('resource cards expose access administration only on manageable resources',
     assert.equal(cards.children[0].querySelectorAll('button').length,0);
     assert.equal(cards.children[1].querySelector('button').attributes['aria-label'],'Behörigheter · Admin');
 });
+for (const action of ['revealSecret','revealLicense']) test(action+' ignores a result filtered out during loading',async()=>{
+    const h=harness(), source={isConnected:true};
+    const pending=h.ui[action](h.license,undefined,source);
+    source.isConnected=false;
+    h.complete({ok:true,json:async()=>({password:'synthetic',licenseKey:'synthetic'})});
+    await pending;
+    assert.ok(!h.elements.get('dialog')?.open);
+});
+
+test('a removed account cannot copy a late password or report errors in the next view',async()=>{
+    for (const ok of [true,false]) {
+        const h=harness(), source={isConnected:true};
+        const copying=h.ui.copySecret({id:'example'},source);
+        source.isConnected=false;
+        h.complete({ok,status:ok?200:403,headers:new Map(),json:async()=>({password:'synthetic-only'})});
+        await copying;
+        assert.deepEqual(h.writes,[]);
+    }
+});
+
 test('clipboard failure explains how to read the password without exposing it in feedback',async()=>{
     const h=harness();
     h.context.navigator.clipboard.writeText=async()=>{throw new Error('clipboard unavailable');};
@@ -195,6 +215,13 @@ test('inactivity closes a revealed secret and removes its sensitive fields',asyn
     const h=harness();const pending=h.ui.revealLicense(h.license);
     h.complete({ok:true,status:200,json:async()=>({licenseKey:'synthetic-key',notes:'note'})});await pending;
     assert.equal(h.elements.get('dialog').open,true);
+    const fields=h.elements.get('dialog-content').querySelectorAll('textarea');
+    assert.ok(fields.length);
+    for(const field of fields){
+        assert.equal(field.spellcheck,false);
+        assert.equal(field.attributes.autocorrect,'off');
+        assert.equal(field.attributes.autocapitalize,'off');
+    }
     h.advance(301000);h.handlers.get('inactivity')();
     assert.equal(h.elements.get('dialog').open,false);assert.equal(h.elements.get('dialog-content').children.length,0);
 });
