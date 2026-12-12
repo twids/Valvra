@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 – 2026-12-13
+
+**Upgrade required.** Back up the installation and migrate the vault database before starting 1.4.0. See [the upgrade guide](docs/GLOBAL-ROLES-UPGRADE.md).
+
+- Ignore late password and license key responses after the originating row disappears. Disable spellchecking, autocorrection and automatic capitalization on sensitive vault fields.
+- Show copy progress, confirmation and recovery instructions in the active search dialog. Clear obsolete errors on navigation.
 
 - Add a Windows setup executable for IIS installation and in-place upgrades. It prepares vault and audit databases using the operator's Windows identity, presents pending migrations and keeps a failed upgrade offline for retry.
 

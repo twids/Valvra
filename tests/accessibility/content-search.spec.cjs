@@ -1,6 +1,38 @@
 const {test, expect} = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
 
+test('vault copy stays with its result and reports clipboard errors and retries inside the dialog', async ({page}) => {
+    await page.addInitScript(() => {
+        window.copyAttempts = 0;
+        Object.defineProperty(navigator, 'clipboard', {value: {async writeText() {
+            if (++window.copyAttempts === 1) throw new Error('denied');
+        }}});
+    });
+    await page.goto('/resources');
+    const vault = page.getByRole('searchbox', {name:'Sök i valvet'});
+    await vault.fill('Administratörskonto');
+    await vault.press('Enter');
+    const dialog = page.getByRole('dialog');
+    const copy = dialog.getByRole('button', {name:/^Kopiera lösenord · /}).first();
+    const reply = {json:{password:'synthetic-only'}};
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/reveal', async route => { await gate; await route.fulfill(reply); });
+    await copy.click();
+    await expect(dialog.getByRole('button', {name:/^Kopierar…/})).toHaveAttribute('aria-busy','true');
+    const search = dialog.getByRole('searchbox');
+    await search.fill('ministratör');
+    release();
+    await search.press('Enter');
+    await copy.click();
+    await expect(dialog.getByRole('alert')).toContainText('Öppna kontot');
+    await copy.click();
+    await expect(dialog.locator('#copy-feedback')).toContainText('Töm urklipp');
+    await expect(dialog.getByRole('alert')).toBeHidden();
+    await expect(dialog).not.toContainText('synthetic-only');
+    expect(await page.evaluate(() => window.copyAttempts)).toBe(2);
+});
+
 test('an account can be located from the resources page using only its title', async ({page}) => {
     await page.goto('/resources');
     const vault = page.getByRole('searchbox', {name:'Sök i valvet'});

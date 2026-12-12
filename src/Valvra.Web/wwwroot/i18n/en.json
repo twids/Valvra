@@ -880,6 +880,8 @@
   "1 resurs visas.": "1 resource shown.",
   "Högst 50 träffar per lista visas. Förfina sökningen för att se fler.": "Up to 50 results per list are shown. Refine your search to see more.",
   "Kopierat": "Copied",
+  "Kopierar…": "Copying…",
+  "Kunde inte kopiera till urklipp. Öppna kontot och välj Visa för att läsa lösenordet.": "Could not copy to the clipboard. Open the account and select Show to read the password.",
   "Aktörslistan visar högst 100 registrerade aktörer med deras aktuella katalognamn. Du kan ange en operationskod här.": "The list shows up to 100 recorded actors with their current directory names. You can enter an operation code here.",
   "Lösenord att skapa: {create}. Dubbletter som hoppas över: {skip}.": "Passwords to create: {create}. Duplicates to skip: {skip}.",
   "Resurslistan kunde inte uppdateras. Välj Uppdatera för att läsa in resultatet i valvet.": "Could not refresh the resource list. Select Refresh to see the imported changes in the vault.",

@@ -880,6 +880,8 @@
   "1 resurs visas.": "1 resurs visas.",
   "Högst 50 träffar per lista visas. Förfina sökningen för att se fler.": "Högst 50 träffar per lista visas. Förfina sökningen för att se fler.",
   "Kopierat": "Kopierat",
+  "Kopierar…": "Kopierar…",
+  "Kunde inte kopiera till urklipp. Öppna kontot och välj Visa för att läsa lösenordet.": "Kunde inte kopiera till urklipp. Öppna kontot och välj Visa för att läsa lösenordet.",
   "Aktörslistan visar högst 100 registrerade aktörer med deras aktuella katalognamn. Du kan ange en operationskod här.": "Aktörslistan visar högst 100 registrerade aktörer med deras aktuella katalognamn. Du kan ange en operationskod här.",
   "Lösenord att skapa: {create}. Dubbletter som hoppas över: {skip}.": "Lösenord att skapa: {create}. Dubbletter som hoppas över: {skip}.",
   "Resurslistan kunde inte uppdateras. Välj Uppdatera för att läsa in resultatet i valvet.": "Resurslistan kunde inte uppdateras. Välj Uppdatera för att läsa in resultatet i valvet.",
