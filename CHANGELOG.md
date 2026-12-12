@@ -4,6 +4,7 @@
 
 **Upgrade required.** Back up the installation and migrate the vault database before starting 1.4.0. See [the upgrade guide](docs/GLOBAL-ROLES-UPGRADE.md).
 
+- Update Microsoft.Bcl.Cryptography to 10.0.16 for [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). Install the latest .NET 10 Hosting Bundle on IIS (10.0.16 or later).
 - Ignore late password and license key responses after the originating row disappears. Disable spellchecking, autocorrection and automatic capitalization on sensitive vault fields.
 - Show copy progress, confirmation and recovery instructions in the active search dialog. Clear obsolete errors on navigation.
 

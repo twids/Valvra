@@ -18,7 +18,7 @@ The interface and installation wizard are available in **Swedish and English**. 
 
 ### 1. Prepare the server
 
-- A domain-joined Windows Server with IIS, **Windows Authentication** and an up-to-date [.NET 10 Hosting Bundle](https://dotnet.microsoft.com/download/dotnet/10.0).
+- A domain-joined Windows Server with IIS, **Windows Authentication** and an up-to-date [.NET 10 Hosting Bundle](https://dotnet.microsoft.com/download/dotnet/10.0) (10.0.16 or later).
 - A DNS name and a trusted HTTPS certificate for the website.
 - MSSQL or PostgreSQL with TLS. Certificate validation is enabled by default; SQL Server setup offers an explicit **Trust server certificate** exception (see [database connection options](docs/DATABASES.md#connection-model)). Create two empty databases: **Valvra** and **ValvraAudit**.
 - A Windows service account, preferably **dMSA** in a prepared Windows Server 2025/AD environment, or gMSA, with directory read access in AD. For MSSQL, the vault and both audit connections use the same account through **Integrated Security**, without an account password in Valvra. See [environment requirements and database roles](docs/DATABASES.md).
