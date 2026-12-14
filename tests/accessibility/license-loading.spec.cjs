@@ -1,4 +1,34 @@
 const {test,expect}=require('@playwright/test');test.use({locale:'en-GB'});
+test('license filters count matching licenses and report assigned seats separately', async ({page}) => {
+    const items = [
+        {id:'a', product:'Studio One', seats:4, assignedSeats:4},
+        {id:'b', product:'Studio Two', seats:7, assignedSeats:3},
+        {id:'c', product:'Reader', seats:1, assignedSeats:0}
+    ];
+    await page.route('**/api/licenses/overview?*', route => route.fulfill({json:{items,hasMore:false}}));
+    await page.goto('/licenses');
+    const filters = page.getByRole('group', {name:'License filter'});
+    const filter = name => filters.getByRole('button', {name, exact:true});
+    const status = page.getByRole('status');
+    await expect(filter('3 · All licenses')).toHaveAttribute('aria-pressed','true');
+    await filter('2 · With assigned seats').click();
+    await expect(status).toHaveText('2 of 3 licenses shown · Assigned seats: 7');
+    await filter('1 · No available seats').press('Enter');
+    await expect(status).toHaveText('1 of 3 licenses shown · Assigned seats: 4');
+    await expect(page.getByRole('row').filter({hasText:'Studio One'})).toHaveCount(1);
+    await page.setViewportSize({width:320,height:800});
+    const search = page.getByRole('searchbox', {name:'Search licenses'});
+    await search.fill('Reader');
+    await expect(filter('0 · No available seats')).toHaveAttribute('aria-pressed','true');
+    await expect(filter('1 · All licenses')).toHaveAttribute('aria-pressed','false');
+    await expect(status).toHaveText('0 of 3 licenses shown · Assigned seats: 0');
+    await page.getByRole('button', {name:'Clear filters'}).click();
+    await expect(search).toBeFocused();
+    await expect(filter('3 · All licenses')).toHaveAttribute('aria-pressed','true');
+    await expect(status).toHaveText('3 of 3 licenses shown · Assigned seats: 7');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('overview for many resources uses aggregate metadata rather than per-resource requests',async({page})=>{
  let overview=0,perResource=0;page.on('request',r=>{if(/\/api\/resources\/[^/]+\/licenses$/.test(r.url()))perResource++;});
  await page.route('**/api/resources',async route=>{const response=await route.fetch(),rows=await response.json();await route.fulfill({response,json:Array.from({length:150},(_,i)=>({...rows[0],id:'resource-'+i,name:'Resource '+i}))});});

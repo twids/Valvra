@@ -19,9 +19,15 @@ Direct links and reloads are handled by explicit server routes in both the produ
 
 ## Filters and keyboard
 
-On the resources page, **Search the vault** finds resource names, account titles and license products. Open an account result to see the matching entries in its resource, or use **Copy password** on a readable account. The optional **My accounts** overview lists account titles and resource paths in pages of 50. Listing accounts never reveals a password. Use **Filters and view** to narrow the resource overview by group or change its layout. On a resource you manage, **Permissions** on the card opens access management directly. For an inherited grant or owner, **Manage in** opens the source group when you can manage it. Back returns to the original permissions dialog. Grant rows show scheduled, active, or expired validity.
+On the resources page, **Search the vault** finds resource names, account titles and license products. Opening an account or license in a resource shows only the selected entry, even if other titles match. Choose **Show all entries** to remove the selection or edit the search to filter the entire resource. If the entry has disappeared, Valvra reports that it is unavailable. Use **Copy password** on a readable account to copy directly from search.
 
-In **My accounts**, enter part of an account title and press Enter to search across all pages. **Clear search** returns to the full list. After opening an account, use the browser's Back button to return to the same search and page.
+The **My accounts** overview lists account titles and resource paths in pages of 50. Listing accounts never reveals a password. Use **Filters and view** to narrow the resource overview by group or change its layout. On a resource you manage, **Permissions** on the card opens access management directly. For an inherited grant or owner, **Manage in** opens the source group when you can manage it. Back returns to the original permissions dialog. Grant rows show scheduled, active, or expired validity.
+
+Use **Resources** and **My accounts** by the search field to switch views. In **My accounts**, enter part of an account title and press Enter to search across all pages. **Clear search** returns to the full list. After opening an account, use **← My accounts** or the browser's Back button to return to the same search and page.
+
+In **License overview**, the four filter buttons count licenses that match the search. A single license can belong to several filters. For example, a license with all seats assigned also counts towards **With assigned seats**. The heading above the results shows assigned seats for the visible licenses. **Clear filters** clears the search and selects **All licenses** while keeping the sort order.
+
+When you create a resource from a group, the new resource opens in the selected destination group. If creation succeeds and the list cannot be refreshed, use **Retry** to load the list again. This leaves the saved resource in place and sends no further creation request.
 
 Resource search, group filters, subgroup selection and audit filters, including page position, are retained in page memory. Back/Forward restores the filters for the current history entry. Reloading or opening a new tab opens the correct view with default filters; filters are not shared with a colleague through the link.
 

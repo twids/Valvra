@@ -3,6 +3,24 @@ const AxeBuilder=require('@axe-core/playwright').default;
 const {clickAction}=require('./ui.cjs');
 test.use({locale:'en-GB'});
 
+test('compact navigation keeps the first result in reach and all routes accessible on short screens', async ({page}) => {
+    await page.setViewportSize({width:360, height:820});
+    await page.goto('/resources');
+    const navigation = page.getByRole('navigation', {name:'Main navigation'});
+    await expect(navigation.getByRole('link')).toHaveCount(5);
+    await expect(page.getByRole('searchbox', {name:'Search the vault'}))
+        .toHaveAccessibleDescription('Account title, product name or resource name');
+    await expect(page.getByRole('link', {name:'Open resource · Databasplattform'})).toBeInViewport();
+    await expect(page.locator('#identity')).toBeInViewport();
+    await page.setViewportSize({width:900, height:300});
+    const admin = navigation.getByRole('link', {name:'Administration'});
+    await admin.focus();
+    await expect(admin).toBeInViewport({ratio:1});
+    await admin.press('Enter');
+    await expect(admin).toHaveAttribute('aria-current','page');
+    await expect(page.getByRole('heading', {name:'Global roles', level:1})).toBeFocused();
+});
+
 test('compact browsing sorts and clears filters without reading secret contents',async({page})=>{
     let reads=0;
     page.on('request',request=>{if(/\/api\/resources\/[^/]+\/(secrets|licenses)$/.test(request.url()))reads++;});

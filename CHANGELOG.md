@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.1 – 2026-12-14
+
+Use `Valvra-1.4.1-win-x64.zip` and verify it against `SHA256SUMS.txt`. From 1.4.0, follow the [in-place upgrade checklist](docs/OPERATIONS.md#update-to-141). Both databases keep their existing schemas. Upgrades from 1.3.0 still require the [AccessExclusions vault migration](docs/GLOBAL-ROLES-UPGRADE.md).
+
+- Keep navigation usable on small screens and short windows.
+- Switch directly between Resources and My accounts and return to the same search and page.
+- Show scheduled, active and expired permissions with their dates, source and actions on mobile and desktop.
+- Filter licenses with counts for each category and a separate total for assigned seats.
+- Retry a failed list refresh after creating a resource without submitting it again. Keep the destination group in the resource link.
+- Open the exact account or license selected in search, including when titles match. Report a missing entry and offer **Show all entries**.
+- Protect replacement usernames, passwords and notes from being overwritten by a delayed read of saved values.
+- Show the resource and assigned seats when editing a license. Check the minimum seat count before submission.
+- Open an existing global role assignment with the current permissions selected when an administrator chooses the account again.
+- Show visible group paths in the exclusion picker and let administrators review the recipient and affected resource or subtree before saving.
+
 ## 1.4.0 – 2026-12-13
 
 **Upgrade required.** Back up the installation and migrate the vault database before starting 1.4.0. See [the upgrade guide](docs/GLOBAL-ROLES-UPGRADE.md).

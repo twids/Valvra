@@ -178,16 +178,9 @@
         hint(administrators, t("Behörighetsadministratören tilldelar åtkomst och globala rättigheter. Systemadministratören hanterar kataloginställningar. Auditläsaren granskar auditloggen."));
         if(state.session.isAccessAdministrator){
             const exclusions=await api("/settings/exclusions");if(!ui.isCurrent())return;
-            const box=panel(content,t("Uttryckliga åtkomstundantag"),[button(t("+ Undanta personkonto"),()=>{
-                let person,target;
-                const body=dialog(t("Undanta åtkomst"),t("Undanta åtkomst"),async()=>{
-                    const selected=person();if(!selected||!target.value)throw new Error(t("Välj ett personkonto och en destination."));
-                    const [kind,id]=target.value.split(":");await api("/settings/exclusions",{targetKind:Number(kind),targetId:id,provider:selected.provider,subjectId:selected.id});await ui.render();
-                });
-                person=ui.directoryPicker(body,{searchPath:"/settings/people",usersOnly:true});
-                target=ui.select(body,t("Destination"),[["",t("Välj en destination")],...state.groups.map(x=>["0:"+x.id,t("Resursgrupp")+" · "+x.name+" · "+x.id]),...state.resources.map(x=>["1:"+x.id,t("Resurs")+" · "+x.name+" · "+x.id])],"");target.required=true;
-                hint(body,t("Undantaget går före alla roller, ägarskap och tilldelningar. En resursgrupp omfattar hela underträdet. Åtkomsten återkommer först efter uttrycklig återställning. En global administratör kan återställa sin egen åtkomst."));
-            })]);
+            const canExclude = state.groups.some(x => x.canManage) || state.resources.some(x => x.canManage);
+            const box = panel(content, t("Uttryckliga åtkomstundantag"), canExclude ? [button(t("+ Undanta personkonto"), excludePerson)] : []);
+            if (!canExclude) hint(box, t("Du behöver kunna hantera behörigheter på en resurs eller grupp för att skapa ett undantag."));
             hint(box,t("Undantaget går före alla roller, ägarskap och tilldelningar. En resursgrupp omfattar hela underträdet. Åtkomsten återkommer först efter uttrycklig återställning. En global administratör kan återställa sin egen åtkomst."));
             table(box,[t("Personkonto"),t("Destination"),t("Skapad"),t("Ändrad av"),t("Åtgärder")],exclusions.map(x=>[
                 friendlyAccount(x.name,x.samAccountName),x.targetName+" · "+t(x.targetKind===0?"Gruppen och dess underträd":"Endast denna resurs"),new Date(x.createdAt).toLocaleString(window.ValvraI18n.locale),friendlyAccount(x.createdByName,x.createdBySamAccountName),button(t("Återställ åtkomst"),()=>{
@@ -196,7 +189,46 @@
                 })]));
             if(!exclusions.length)hint(box,t("Inga uttryckliga undantag."));
         }
-        async function editRole(existing) {
+        function excludePerson() {
+            const groups = new Map(state.groups.map(group => [group.id, group]));
+            const path = id => ui.groupPath(id, groups).map(group => group.name);
+            const destinations = [
+                ...state.groups.filter(group => group.canManage).map(group => ({
+                    kind: 0, id: group.id, label: t("Resursgrupp") + " · " + path(group.id).join(" / ")
+                })),
+                ...state.resources.filter(resource => resource.canManage).map(resource => ({
+                    kind: 1, id: resource.id, label: t("Resurs") + " · " + path(resource.groupId).concat(resource.name).join(" / ")
+                }))
+            ].sort((a,b) => a.kind - b.kind || a.label.localeCompare(b.label, window.ValvraI18n.locale));
+            // Different destinations can have the same visible path when a parent is hidden.
+            const counts = new Map();
+            for (const {label} of destinations) counts.set(label, (counts.get(label) || 0) + 1);
+            const options = destinations.map(({kind, id, label}) => [kind + ":" + id, counts.get(label) > 1 ? label + " · " + id : label]);
+            const body = dialog(t("Undanta åtkomst"), t("Undanta åtkomst"), async () => {
+                const subject = person();
+                if (!target.value) throw new Error(t("Välj ett personkonto och en destination."));
+                const [kind, id] = target.value.split(":");
+                await api("/settings/exclusions", {targetKind:Number(kind), targetId:id, provider:subject.provider, subjectId:subject.id});
+                await ui.render();
+            });
+            const person = ui.directoryPicker(body, {searchPath:"/settings/people", usersOnly:true, changed:review});
+            const target = ui.select(body, t("Destination"), [["", t("Välj en destination")], ...options], "");
+            target.required = true;
+            const summary = node("fieldset"), details = node("p");
+            details.setAttribute("role", "status");
+            summary.append(node("legend", t("Kontrollera undantaget")), details);
+            body.append(summary);
+            function review() {
+                const subject = person.selected();
+                const recipient = subject ? friendlyAccount(subject.name, subject.samAccountName) : t("Välj ett personkonto från katalogsökningen.");
+                const scope = target.value.startsWith("0:") ? t("Gruppen och dess underträd") : t("Endast denna resurs");
+                details.textContent = recipient + " — " + (target.value ? target.selectedOptions[0].textContent + " — " + scope : t("Välj en destination"));
+            }
+            target.addEventListener("change", review);
+            review();
+            hint(body,t("Undantaget går före alla roller, ägarskap och tilldelningar. En resursgrupp omfattar hela underträdet. Åtkomsten återkommer först efter uttrycklig återställning. En global administratör kan återställa sin egen åtkomst."));
+        }
+        async function editRole(existing, fromPicker = false) {
             let subject = existing ? {provider: existing.provider, id: existing.subjectId} : null;
             const checks = [];
             const body = dialog(existing ? t("Ändra globala rättigheter") : t("Tilldela globala rättigheter"), t("Spara"), async () => {
@@ -204,14 +236,19 @@
                 const bits = checks.reduce((value, [bit, input]) => value | (input.checked ? bit : 0), 0);
                 await api("/settings/roles", {provider: subject.provider, subjectId: subject.id, kind: 0, roles: bits, revision: existing?.revision || 0});
                 await ui.refreshSession(); await ui.render();
-            });
-            if (existing) body.append(personLabel(existing));
+            }, {back: fromPicker ? () => editRole() : undefined});
+            if (existing) {
+                body.append(personLabel(existing));
+                if (fromPicker) hint(body, t("Personkontot har redan globala rättigheter. De nuvarande rättigheterna är markerade."));
+            }
             else {
                 const search = field(body, t("Sök personkonto"), "text"); search.minLength = 2; search.maxLength = 128;
                 const results = node("div"), status = node("p"); status.setAttribute("role", "status");
                 let searchEpoch = 0;
                 const personChoiceLabel = person => friendlyAccount(person.name,person.samAccountName);
                 const choices=people=>people.forEach(person => results.append(button(personChoiceLabel(person), () => {
+                    const assigned = roles.find(role => role.provider === person.provider && role.subjectId === person.id);
+                    if (assigned) return editRole(assigned, true);
                     subject=person;status.textContent=personChoiceLabel(person);results.replaceChildren();checks[0][1].focus();
                 })));
                 const runSearch = async () => {
