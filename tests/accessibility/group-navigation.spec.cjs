@@ -149,6 +149,63 @@ test('creation dialogs select the group being viewed without reading saved secre
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true); await audit(page);
 });
 
+test('retry after resource creation only reads and opens the selected group path', async ({page}) => {
+    await fixture(page, {manage:true});
+    await openRoot(page);
+    const resource = {id:'new-resource', name:'Ny databas', groupId:'deep', permissions:0, canManage:true};
+    const requests = [];
+    await page.route('**/api/resources', route => {
+        const request = route.request();
+        requests.push(request.method());
+        if (request.method() === 'POST') {
+            expect(request.postDataJSON()).toEqual({name:resource.name, groupId:resource.groupId});
+            return route.fulfill({json:{id:resource.id}});
+        }
+        if (requests.length === 2) return route.fulfill({status:503, json:{error:'Unavailable'}});
+        return route.fulfill({json:[resource]});
+    });
+    await page.getByRole('button', {name:'+ Ny resurs'}).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox').fill(resource.name);
+    await dialog.getByLabel('Resursgrupp', {exact:true}).selectOption(resource.groupId);
+    await dialog.getByRole('button', {name:'Skapa resurs'}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveText('Resursen har skapats men kunde inte öppnas.');
+    const retry = page.getByRole('button', {name:'Försök igen'});
+    await expect(retry).toBeFocused();
+    await retry.press('Enter');
+    await expect(page).toHaveURL(/\/groups\/deep\/resources\/new-resource$/);
+    await expect(page.getByRole('heading', {level:1, name:resource.name})).toBeFocused();
+    await expect(page.getByRole('link', {name:'← Till resursgruppen'})).toHaveAttribute('href','/groups/deep');
+    await expect(page.getByRole('status')).toContainText('Resursen har skapats.');
+    expect(requests).toEqual(['POST','GET','GET']);
+});
+
+test('a late resource refresh cannot take the user away from a newer view', async ({page}) => {
+    const {root} = await fixture(page, {manage:true});
+    await openRoot(page);
+    const resource = {id:'late-resource', name:'Ny databas', groupId:root.id, permissions:0, canManage:true};
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/resources', async route => {
+        if (route.request().method() === 'POST') return route.fulfill({json:{id:resource.id}});
+        await pending;
+        return route.fulfill({json:[resource]});
+    });
+    await page.getByRole('button', {name:'+ Ny resurs'}).click();
+    await page.getByRole('dialog').getByRole('textbox').fill(resource.name);
+    const reading = page.waitForRequest(r => r.url().endsWith('/api/resources') && r.method() === 'GET');
+    await page.getByRole('button', {name:'Skapa resurs'}).click();
+    await reading;
+    await page.getByRole('link', {name:'← Alla resursgrupper'}).click();
+    const done = page.waitForResponse('**/api/resources');
+    release();
+    await (await done).finished();
+    await page.waitForLoadState('networkidle');
+    await expect(page).toHaveURL(/\/groups$/);
+    await expect(page.getByRole('heading', {name:'Resursgrupper', level:1})).toBeFocused();
+});
+
 test('group action menu does not resize rows and supports keyboard and outside dismissal',async({page})=>{
     await fixture(page,{manage:true});
     const trigger=page.getByRole('button',{name:'Hantera grupp · IT och infrastruktur',exact:true});

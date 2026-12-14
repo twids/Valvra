@@ -49,24 +49,83 @@ test('an account can be located from the resources page using only its title', a
     await expect(page.getByRole('searchbox', {name: 'Sök i resursen'})).toHaveValue('Administratörskonto');
 });
 
+test('a vault hit selects one record by type and id, even with identical titles and after history traversal', async ({page}) => {
+    const resource = (await (await page.request.get('/api/resources')).json())[0];
+    const common = {resourceId:resource.id, title:'Support'};
+    const hits = [{...common, kind:'account', id:'second'}, {...common, kind:'license', id:'second'}];
+    let accounts = [
+        {id:'first', title:'Support', currentVersion:4},
+        {id:'second', title:'Support', currentVersion:7},
+        {id:'other', title:'Support team', currentVersion:8}
+    ];
+    await page.route('**/api/content/search', route => route.fulfill({json:{items:hits, hasMore:false}}));
+    await page.route('**/api/resources/*/secrets', route => route.fulfill({json:accounts}));
+    await page.route('**/api/resources/*/licenses', route => route.fulfill({json:[
+        {id:'second', resourceId:resource.id, product:'Support', vendor:'Example', seats:4, assignedSeats:0}
+    ]}));
+    const reveals = [];
+    page.on('request', request => { if (request.url().endsWith('/reveal')) reveals.push(request.url()); });
+    await page.goto('/resources');
+    async function openHit(type) {
+        const search = page.getByRole('searchbox', {name:'Sök i valvet'});
+        await search.fill('Support');
+        await search.press('Enter');
+        await page.getByRole('dialog').getByRole('row').filter({hasText:type})
+            .getByRole('button', {name:/^Support ·/}).click();
+    }
+    await openHit('Konto');
+    const rows = page.locator('#content tbody tr');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.getByRole('cell').nth(1)).toHaveText('7');
+    await page.goBack();
+    await page.goForward();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.getByRole('cell').nth(1)).toHaveText('7');
+    expect(await page.evaluate(() => Object.keys(history.state))).toEqual(['valvraEntry']);
+    accounts = accounts.filter(item => item.id !== 'second');
+    await page.getByRole('button', {name:'Uppdatera', exact:true}).click();
+    await expect(page.getByText('Den valda posten är inte längre tillgänglig.')).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await page.getByRole('button', {name:'Visa alla poster'}).click();
+    await expect(rows).toHaveCount(3);
+    await page.goBack();
+    await openHit('Licens');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('Example');
+    await page.getByRole('searchbox', {name:'Sök i resursen'}).fill('Supp');
+    await expect(rows).toHaveCount(3);
+    expect(reveals).toEqual([]);
+});
+
 test('my accounts opens an account in its resource without revealing a password', async ({page}) => {
     const reads = [];
     page.on('request', request => { if (request.url().endsWith('/reveal')) reads.push(request.url()); });
     await page.goto('/resources');
-    await page.getByLabel('Översikt', {exact:true}).selectOption('accounts');
+    const views = page.getByRole('group', {name:'Översikt'});
+    const accounts = views.getByRole('button', {name:'Mina konton'});
+    await expect(views.getByRole('button', {name:'Resurser'})).toHaveAttribute('aria-pressed','true');
+    await accounts.press('Enter');
+    await expect(accounts).toBeFocused();
+    await expect(accounts).toHaveAttribute('aria-pressed','true');
     const list = page.getByRole('region', {name:/Mina konton/});
     const account = 'Administratörskonto · IT och infrastruktur / Windows-servrar';
     await expect(list.getByRole('button', {name:'Kopiera lösenord · ' + account, exact:true})).toBeVisible();
     await list.getByRole('button', {name:account, exact:true}).click();
     await expect(page.getByRole('heading', {name:'Windows-servrar', level:1})).toBeVisible();
     await expect(page.getByRole('searchbox', {name:'Sök i resursen'})).toHaveValue('Administratörskonto');
+    await page.getByRole('link', {name:'← Mina konton'}).click();
+    await expect(accounts).toHaveAttribute('aria-pressed','true');
+    await expect(list.getByRole('button', {name:account, exact:true})).toBeVisible();
+    await views.getByRole('button', {name:'Resurser'}).click();
+    await expect(page.getByRole('searchbox', {name:'Sök i valvet'})).toBeVisible();
+    await expect(accounts).toHaveAttribute('aria-pressed','false');
     expect(reads).toEqual([]);
 });
 
 test('account title search can be refined and cleared on a narrow screen', async ({page}) => {
     await page.setViewportSize({width: 320, height: 800});
     await page.goto('/resources');
-    await page.getByLabel('Översikt', {exact:true}).selectOption('accounts');
+    await page.getByRole('button', {name:'Mina konton'}).click();
     const search = page.getByRole('searchbox', {name:'Sök efter kontotitel'});
     await search.fill('Exempellicens');
     await search.press('Enter');
@@ -87,7 +146,7 @@ test('Back restores the account search and page using only an opaque history key
     await page.goto('/resources');
     const resources = await (await page.request.get('/api/resources')).json();
     const accounts = Array.from({length:51}, (_, i) => ({
-        kind:'account', title:'Team ' + (i + 1), resourceId:resources[0].id, resourceName:resources[0].name
+        kind:'account', id:'team-' + i, title:'Team ' + (i + 1), resourceId:resources[0].id, resourceName:resources[0].name
     }));
     await page.route('**/api/content/search', route => {
         const {query, accountsOnly, offset} = route.request().postDataJSON();
@@ -95,7 +154,7 @@ test('Back restores the account search and page using only an opaque history key
         const hits = accounts.filter(account => account.title.includes(query));
         return route.fulfill({json:{items:hits.slice(offset, offset + 50), hasMore:hits.length > offset + 50}});
     });
-    await page.getByLabel('Översikt', {exact:true}).selectOption('accounts');
+    await page.getByRole('button', {name:'Mina konton'}).click();
     const search = page.getByRole('searchbox', {name:'Sök efter kontotitel'});
     await search.fill('Team');
     await search.press('Enter');
@@ -108,6 +167,10 @@ test('Back restores the account search and page using only an opaque history key
     await expect(search).toHaveValue('Team');
     await expect(page.getByRole('status')).toHaveText('Träff 51 för ”Team”.');
     expect(Object.keys(await page.evaluate(() => history.state))).toEqual(['valvraEntry']);
+    await page.getByRole('button', {name:/^Team 51/}).click();
+    await page.getByRole('link', {name:'← Mina konton'}).click();
+    await expect(search).toHaveValue('Team');
+    await expect(page.getByRole('status')).toHaveText('Träff 51 för ”Team”.');
     await page.getByRole('button', {name:'Föregående'}).click();
     await expect(page.getByRole('status')).toHaveText('Träff 1–50 för ”Team”.');
 });

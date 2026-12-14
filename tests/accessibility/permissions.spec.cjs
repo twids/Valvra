@@ -8,6 +8,44 @@ async function grant(page) {
     await page.getByRole('button', {name:'+ Grant access', exact:true}).click();
 }
 
+test('permission rows show the complete schedule, source and actions at 320px', async ({page}) => {
+    const before = '2026-03-09T10:00:00Z', now = '2026-03-10T10:00:00Z', after = '2026-03-11T10:00:00Z';
+    await page.clock.setFixedTime(new Date(now));
+    const group = {id:'parent', name:'Department' + 'x'.repeat(60), canManage:true};
+    await page.route('**/api/groups', route => route.fulfill({json:[group]}));
+    await page.route('**/api/access/1/*', route => {
+        const targetId = new URL(route.request().url()).pathname.split('/').pop();
+        const direct = {targetKind:1, targetId, provider:'ad', subjectKind:0, permissions:3};
+        return route.fulfill({json:{
+            subjects:['Future','Current','Past','Owner'].map(id => ({provider:'ad', kind:0, id, name:id})),
+            grants:[
+                {...direct, subjectId:'Future', startsAt:after, targetKind:0, targetId:group.id},
+                {...direct, subjectId:'Current', startsAt:now, expiresAt:after},
+                {...direct, subjectId:'Past', startsAt:before, expiresAt:now}
+            ],
+            owners:[{...direct, subjectId:'Owner'}]
+        }});
+    });
+    await page.goto('/resources');
+    await page.getByRole('button', {name:'Permissions · Databasplattform', exact:true}).click();
+    const modal = page.getByRole('dialog');
+    const grants = modal.getByRole('table', {name:'Granted access', exact:true});
+    const owners = modal.getByRole('table', {name:'Resource owners', exact:true});
+    const [start, current, end] = await page.evaluate(dates => dates.map(value => new Date(value).toLocaleString('en-GB')), [before, now, after]);
+    const row = name => grants.getByRole('row').filter({hasText:name});
+    await expect(row('Future')).toContainText('Scheduled · starts ' + end + ', no end date');
+    await expect(row('Current')).toContainText('Active · ' + current + ' to ' + end);
+    await expect(row('Past')).toContainText('Expired · ' + start + ' to ' + current);
+    await page.setViewportSize({width:320, height:800});
+    await expect(row('Future').getByRole('link', {name:'Inherited from ' + group.name})).toBeVisible();
+    await expect(row('Future').getByRole('button', {name:/^Manage in Department/})).toBeVisible();
+    await expect(row('Current').getByRole('button', {name:'Edit access · Current'})).toBeVisible();
+    await expect(row('Current').getByRole('button', {name:'Revoke · Current'})).toBeVisible();
+    await expect(owners.getByRole('button', {name:'Remove owner · Owner'})).toBeVisible();
+    for (const element of [modal, grants.locator('..'), owners.locator('..')])
+        expect(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
 test('directory Enter searches, requires explicit selection, and invalidates a stale recipient', async ({page}) => {
     let writes = 0;
     await page.route('**/api/grants', route => { writes++; return route.fulfill({json:{id:'synthetic'}}); });

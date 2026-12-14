@@ -1,6 +1,36 @@
 const {test,expect}=require('@playwright/test');
 const {clickAction}=require('./ui.cjs');
 test.use({locale:'en-GB'});
+test('editing a license shows its path and prevents reducing seats below current assignments', async ({page}) => {
+    const writes = [];
+    await page.route('**/api/licenses/overview?*', async route => {
+        const response = await route.fetch(), overview = await response.json();
+        await route.fulfill({response, json:{...overview, items:overview.items.map(item => ({...item, seats:8, assignedSeats:4}))}});
+    });
+    await page.route('**/api/licenses/*/update', route => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({status:204});
+    });
+    await page.goto('/licenses');
+    const row = page.getByRole('row').filter({hasText:'Databasplattform'}).first();
+    await clickAction(row, /^Modify/);
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Resource · IT och infrastruktur / Databasplattform');
+    const seats = dialog.getByLabel('Number of seats (required)', {exact:true});
+    await expect(seats).toHaveAccessibleDescription('4 of 8 assigned. Enter at least 4.');
+    await seats.fill('3');
+    const save = dialog.getByRole('button', {name:'Save', exact:true});
+    await save.click();
+    await expect(seats).toBeFocused();
+    await expect(seats).toHaveAttribute('aria-invalid','true');
+    expect(writes).toHaveLength(0);
+    await seats.fill('4');
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({seats:4, secretChange:0, payload:null});
+});
+
 test('license creation separates required secrets from optional commercial data',async({page})=>{
     await page.goto('/');await page.getByRole('link',{name:'Open resource · Databasplattform',exact:true}).click();
     await page.getByRole('button',{name:'+ Add license',exact:true}).click();
