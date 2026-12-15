@@ -227,6 +227,10 @@ test('320px viewport and 200% text size preserve content without page-wide horiz
     expect(await page.locator('body').evaluate(el => getComputedStyle(el).fontSize)).toBe('32px');
     await expect(page.getByRole('button', {name: 'Stäng dialog'})).toBeVisible();
     await noPageOverflow(page);
+    await page.goto('/audit');
+    await expect(page.getByRole('table')).toBeVisible();
+    await page.getByText('Avancerade filter', {exact:true}).click();
+    await noPageOverflow(page);
 });
 
 test('forced colors and reduced motion keep focus and controls perceivable', async ({page}) => {

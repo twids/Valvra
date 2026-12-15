@@ -1,6 +1,99 @@
 const {test, expect} = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
 
+test('overview shortcut focuses the active search and Escape dismisses populated results once', async ({page}) => {
+    const requests = [];
+    page.on('request', request => {
+        if (request.url().endsWith('/content/search')) requests.push(request.postDataJSON());
+    });
+    await page.goto('/resources');
+    const vault = page.getByRole('searchbox', {name:'Sök i valvet'});
+    await expect(vault).toBeVisible();
+    await page.keyboard.press('Control+k');
+    await expect(vault).toBeFocused();
+    await vault.fill('   ');
+    await vault.press('Enter');
+    await expect(vault).toHaveAttribute('aria-invalid', 'true');
+    await expect(vault).toHaveAccessibleDescription('Ange ett sökord på 1–200 tecken.');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(requests).toEqual([]);
+    await vault.fill('Admin');
+    await expect(vault).not.toHaveAttribute('aria-invalid');
+    await vault.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('table')).toBeVisible();
+    await page.keyboard.press('Control+k');
+    await expect(dialog.getByRole('searchbox')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(vault).toBeFocused();
+    expect(requests).toEqual([{query:'Admin'}]);
+    await page.getByRole('button', {name:'Mina konton'}).click();
+    await page.keyboard.press('Meta+k');
+    const accounts = page.getByRole('searchbox', {name:'Sök efter kontotitel'});
+    await expect(accounts).toBeFocused();
+    await expect(accounts).toHaveValue('');
+    await accounts.press('Enter');
+    await expect(page.getByRole('status')).toHaveText('Visar konto 1–3.');
+});
+
+test('Back restores only the submitted vault query without repeating the search or opening a dialog', async ({page}) => {
+    const requests = [];
+    page.on('request', request => {
+        if (request.url().endsWith('/content/search')) requests.push(request.postDataJSON());
+    });
+    await page.goto('/resources');
+    const vault = page.getByRole('searchbox', {name:'Sök i valvet'});
+    await vault.fill('Admin');
+    await vault.press('Enter');
+    const dialog = page.getByRole('dialog');
+    const search = dialog.getByRole('searchbox');
+    await search.fill('ministratör');
+    await search.press('Enter');
+    await dialog.getByRole('button', {name:/^Administratörskonto · .*Windows-servrar$/}).click();
+    await expect(page.getByRole('heading', {name:'Windows-servrar', level:1})).toBeVisible();
+    await page.goBack();
+    await expect(vault).toHaveValue('ministratör');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page).toHaveURL('/resources');
+    expect(await page.evaluate(() => Object.keys(history.state))).toEqual(['valvraEntry']);
+    expect(requests).toEqual([{query:'Admin'}, {query:'ministratör'}]);
+    await vault.fill('');
+    await page.getByRole('button', {name:'Uppdatera', exact:true}).click();
+    await expect(page.locator('#notice')).toBeVisible();
+    await expect(vault).toHaveValue('');
+    await vault.fill('Admin');
+    await vault.press('Enter');
+    await expect(dialog.getByRole('table')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(vault).toHaveValue('Admin');
+    await page.reload();
+    await expect(vault).toHaveValue('');
+    expect(requests).toHaveLength(3);
+});
+
+test('refining search results keeps the input and submit button in reach on a phone', async ({page}) => {
+    await page.setViewportSize({width:320, height:640});
+    await page.goto('/resources');
+    const vault = page.getByRole('searchbox', {name:'Sök i valvet'});
+    await vault.fill('Admin');
+    await vault.press('Enter');
+    const dialog = page.getByRole('dialog');
+    const search = dialog.getByRole('searchbox');
+    const submit = dialog.getByRole('button', {name:'Sök', exact:true});
+    await expect(dialog.getByRole('table')).toBeVisible();
+    await expect(submit).toBeInViewport({ratio:1});
+    const top = (await search.boundingBox()).y;
+    await search.fill('zzz-missing-account');
+    await submit.click();
+    await expect(dialog.getByRole('status')).toHaveText('Inga träffar');
+    await expect(search).toBeFocused();
+    expect((await search.boundingBox()).y).toBeCloseTo(top, 0);
+    expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(vault).toHaveValue('zzz-missing-account');
+});
+
 test('vault copy stays with its result and reports clipboard errors and retries inside the dialog', async ({page}) => {
     await page.addInitScript(() => {
         window.copyAttempts = 0;

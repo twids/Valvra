@@ -60,15 +60,45 @@ dialog{overflow-y:auto}
 @media(forced-colors:active){.group-management summary:focus-visible{outline-color:Highlight}}
 .settings-form {max-width: 46rem;}
 .group-tree[hidden]{display:none}.toolbar{flex-wrap:wrap}.toolbar>input,.toolbar>select{min-width:0}.resource-list{min-width:0}.mobile-records .actions{flex-wrap:wrap}
-@media(max-width:650px){.mobile-records{display:block;min-width:0;width:100%}.mobile-records caption{position:absolute}.mobile-records thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.mobile-records tbody,.mobile-records tr{display:block;width:100%}.mobile-records tr{border-bottom:1px solid var(--border);padding:8px}.mobile-records td{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 4px;border:0;max-width:100%;min-width:0;overflow-wrap:anywhere}.mobile-records td::before{content:attr(data-label);font-weight:650;flex:0 0 100%}.mobile-records td>*{min-width:0;max-width:100%}.mobile-records .actions{gap:8px}.mobile-records .button{min-height:44px}.toolbar>input,.toolbar>select{flex:1 1 160px;max-width:100%}}
+@media(max-width:650px){.toolbar>input,.toolbar>select{flex:1 1 160px;max-width:100%}}
+
+/* Use the space inside the panel or dialog, including at enlarged text sizes. */
+.table-wrap:has(.mobile-records) { container: records / inline-size; }
+@container records (max-width: 40rem) {
+    .mobile-records { display: block; min-width: 0; width: 100%; }
+    .mobile-records caption { position: absolute; }
+    .mobile-records thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .mobile-records tbody, .mobile-records tbody tr { display: block; width: 100%; }
+    .mobile-records tbody tr { border-bottom: 1px solid var(--border); padding: 8px; }
+    .mobile-records tbody tr:last-child { border-bottom: 0; }
+    .mobile-records td {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 4px;
+        border: 0;
+        max-width: 100%;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    .mobile-records td:empty { display: none; }
+    .mobile-records td::before { content: attr(data-label); font-weight: 650; color: var(--muted); font-size: .8125rem; flex: 0 0 100%; }
+    .mobile-records td > * { min-width: 0; max-width: 100%; }
+    .mobile-records td .actions { min-width: 0; gap: 8px; }
+    .mobile-records .button { min-height: 44px; }
+}
+@container records (26rem <= width <= 40rem) {
+    .mobile-records td { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 5fr); justify-items: start; }
+}
 .action-menu-popup{position:fixed;inset:auto;margin:0;padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--white);color:var(--ink);box-shadow:0 8px 28px #0003;min-width:190px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;z-index:20}.action-menu-popup:popover-open{display:flex;flex-direction:column;gap:4px}.action-menu-popup>.button{justify-content:flex-start;border:0;width:100%}.action-menu-popup>.danger{border-top:1px solid var(--border);border-radius:0}.action-menu-popup[hidden]{display:none}
 .settings-navigation{display:flex;flex-direction:row;flex-wrap:wrap;gap:8px;margin:0 0 20px}.settings-navigation [aria-current=page]{background:var(--green);color:white}.build-version{display:block;margin-top:8px}.settings-panel{padding-bottom:12px}.settings-panel>ol{padding:0 36px}.settings-panel li{margin-block:12px}
 dialog:has(.permissions-overview){width:min(1100px,calc(100vw - 32px));max-width:calc(100vw - 32px)}.permissions-overview h3{margin-top:24px}.permissions-overview td{vertical-align:top}.permissions-overview td:first-child{min-width:180px}.permissions-overview .notice{margin-bottom:16px}
 .permissions-overview .button { max-width: 100%; overflow-wrap: anywhere; }
-@media (max-width: 650px) {
+@container records (max-width: 40rem) {
     .permissions-overview td:first-child { min-width: 0; background: var(--canvas); border-radius: 6px; }
     .permissions-overview td:first-child .hint { margin-block: 2px 0; }
-    .permissions-overview .mobile-records tr { padding: 12px 0; }
+    .permissions-overview .mobile-records tbody tr { padding: 12px 0; }
 }
 .button[aria-disabled=true]{opacity:.6;cursor:wait}
 .notice{display:flex;align-items:center;justify-content:space-between;gap:12px}.notice[hidden]{display:none}.notice>span{min-width:0;overflow-wrap:anywhere}.notice>.button{flex-shrink:0}

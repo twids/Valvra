@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.2 – 2026-12-15
+
+Download `Valvra-1.4.2-win-x64.zip` and verify it against `SHA256SUMS.txt`. From 1.4.0 or 1.4.1, follow the [in-place upgrade checklist](docs/OPERATIONS.md#update-to-142). Both database schemas stay unchanged. Upgrades from 1.3.0 still require the [AccessExclusions vault migration](docs/GLOBAL-ROLES-UPGRADE.md).
+
+- Switch between resource cards and a compact list. See active filters and remove them individually even when the controls are collapsed.
+- Press **Ctrl+K** (**⌘K** on Mac) to focus search in Resources or My accounts. Refine a query beside the results and press **Escape** to close the dialog. Back restores the submitted term without repeating the search.
+- See seat usage and expiry dates together. Resource, license, audit and administration tables adapt to narrower panels and larger text.
+- Navigate directly after a failed startup. A late refresh can no longer replace the view or messages on a different page.
+- Use the updated navigation, icons and keyboard controls in English and Swedish, including the read-only demo.
+
 ## 1.4.1 – 2026-12-14
 
 Use `Valvra-1.4.1-win-x64.zip` and verify it against `SHA256SUMS.txt`. From 1.4.0, follow the [in-place upgrade checklist](docs/OPERATIONS.md#update-to-141). Both databases keep their existing schemas. Upgrades from 1.3.0 still require the [AccessExclusions vault migration](docs/GLOBAL-ROLES-UPGRADE.md).

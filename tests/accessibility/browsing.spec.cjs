@@ -50,13 +50,91 @@ test('layout and sorting survive resource navigation and browser back',async({pa
     await expect(page.getByLabel('Sort',{exact:true})).toHaveValue('reverse');
 });
 
+test('layout shortcuts and expanded view options stay in sync without reading entries', async ({page}) => {
+    const reads = [];
+    page.on('request', request => {
+        if (/\/(secrets|licenses|reveal|content\/search)$/.test(request.url())) reads.push(request.url());
+    });
+    await page.goto('/resources');
+    const layout = page.getByRole('group', {name:'Resource layout'});
+    const list = layout.getByRole('button', {name:'Compact list'});
+    const cards = layout.getByRole('button', {name:'Cards'});
+    const filters = page.getByRole('button', {name:'Filters and view'});
+    await expect(cards).toHaveAttribute('aria-pressed', 'true');
+    await list.press('Enter');
+    await expect(list).toBeFocused();
+    await expect(list).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('table')).toBeVisible();
+    await filters.click();
+    await expect(filters).toHaveAttribute('aria-expanded', 'true');
+    await expect(layout).toBeHidden();
+    const view = page.getByLabel('View', {exact:true});
+    await expect(view).toHaveValue('list');
+    await view.selectOption('cards');
+    await filters.click();
+    await expect(cards).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('article')).toHaveCount(3);
+    expect(reads).toEqual([]);
+});
+
+test('collapsed filters retain the visible scope and can be removed separately with the keyboard', async ({page}) => {
+    await page.setViewportSize({width:320, height:800});
+    await page.goto('/resources');
+    const toggle = page.getByRole('button', {name:'Filters and view'});
+    await toggle.click();
+    const search = page.getByRole('textbox', {name:'Search resources'});
+    await search.fill('Databas');
+    await page.getByLabel('Resource group', {exact:true}).selectOption({label:'IT och infrastruktur'});
+    await page.getByLabel('Include subgroups').uncheck();
+    await toggle.click();
+    const name = page.getByRole('button', {name:'Remove filter · Name · Databas'});
+    const group = page.getByRole('button', {name:'Remove filter · IT och infrastruktur · This group only'});
+    await expect(name).toBeVisible();
+    await expect(group).toBeVisible();
+    await expect(page.getByRole('status')).toHaveText('1 resource shown.');
+    await page.getByRole('link', {name:'Open resource · Databasplattform'}).click();
+    await page.goBack();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(group).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await name.press('Enter');
+    await expect(group).toBeFocused();
+    await expect(page.getByRole('status')).toHaveText('3 resources shown.');
+    await group.press('Space');
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await expect(search).toHaveValue('');
+    await expect(page.getByLabel('Resource group', {exact:true})).toHaveValue('');
+    await expect(page.getByLabel('Include subgroups')).toBeDisabled();
+    await expect(page.getByLabel('Include subgroups')).toBeChecked();
+});
+
+test('administration tables reflow with readable actions at 320 pixels', async ({page}) => {
+    await page.setViewportSize({width:320, height:800});
+    await page.route('**/api/settings/exclusions', route => route.fulfill({json:[{
+        id:'excluded', name:'Alex Example', samAccountName:'alex', targetKind:1, targetName:'Databasplattform',
+        createdByName:'Sample Admin', createdAt:'2026-11-02T10:00:00Z'
+    }]}));
+    await page.goto('/settings');
+    await expect(page.getByRole('button', {name:/^Modify · /}).first()).toBeVisible();
+    await expect(page.getByRole('button', {name:/^Restore access · Alex Example/})).toBeVisible();
+    const wraps = page.locator('.settings-panel .table-wrap');
+    await expect(wraps).toHaveCount(2);
+    expect(await wraps.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('mobile resource records keep show copy and secondary actions reachable without table scrolling',async({page})=>{
     await page.setViewportSize({width:320,height:800}); await page.goto('/');
     await page.getByRole('link',{name:'Open resource · Databasplattform',exact:true}).click();
     await expect(page.getByRole('button',{name:'Show · Administratörskonto',exact:true})).toBeVisible();
     await expect(page.getByRole('button',{name:'Copy · Administratörskonto',exact:true})).toBeVisible();
-    for(const wrapper of await page.locator('.table-wrap:has(.mobile-records)').all())
-        expect(await wrapper.evaluate(x=>x.scrollWidth<=x.clientWidth+1)).toBe(true);
+    const records = page.locator('.table-wrap:has(.mobile-records)');
+    await expect(records).toHaveCount(2);
+    for (const width of [768, 320]) {
+        await page.setViewportSize({width, height:800});
+        expect(await records.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+    }
     await clickAction(page,'Modify · Administratörskonto');
     await expect(page.getByRole('dialog')).toBeVisible(); await page.keyboard.press('Escape');
     await expect(page.getByRole('button',{name:'More actions · Administratörskonto',exact:true})).toBeFocused();

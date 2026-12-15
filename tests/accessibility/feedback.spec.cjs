@@ -23,6 +23,7 @@ test('success is dismissible, expires, and does not survive navigation', async (
 
 test('errors persist until dismissed and render hostile text as text', async ({page}) => {
     await page.goto('/');
+    await page.getByRole('link',{name:'Open resource · Databasplattform',exact:true}).waitFor();
     await page.route('**/api/groups', route => route.fulfill({status:503,json:{error:'<img src=x onerror=alert(1)>'}}));
     await page.getByRole('button',{name:'Refresh',exact:true}).click();
     await expect(page.locator('#page-error')).toContainText('<img');
@@ -35,7 +36,7 @@ test('errors persist until dismissed and render hostile text as text', async ({p
 
 test('changing pages clears the previous page error', async ({page}) => {
     await page.goto('/');
-    await page.getByRole('link',{name:'License overview',exact:true}).waitFor();
+    await page.getByRole('link',{name:'Open resource · Databasplattform',exact:true}).waitFor();
     await page.route('**/api/groups', route => route.fulfill({status:503,json:{error:'Refresh failed'}}));
     await page.getByRole('button',{name:'Refresh',exact:true}).click();
     await expect(page.locator('#page-error')).toContainText('Refresh failed');

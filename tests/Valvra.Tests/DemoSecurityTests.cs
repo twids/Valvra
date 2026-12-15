@@ -28,6 +28,8 @@ public sealed class DemoSecurityTests
         Assert.All(resources.EnumerateArray(), x => { Assert.Equal(3, x.GetProperty("permissions").GetInt32()); Assert.False(x.GetProperty("canManage").GetBoolean()); });
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/js/app.js")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/css/site.css")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/icons.svg")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/css/vault.svg")).StatusCode);
     }
 
     [Theory]

@@ -19,27 +19,44 @@
     <script src="/js/import.js" defer></script>
     <script src="/js/app.js" defer></script>
 </head>
-<body>
+<body class="workspace">
     <a class="skip-link" href="#main-content" data-i18n="Hoppa till huvudinnehållet">@Text.Get("Hoppa till huvudinnehållet")</a>
     <aside class="sidebar">
-        <a class="brand" href="/" aria-label="@Text.Get("Valvra startsida")" data-i18n-aria-label="Valvra startsida"><span class="brand-mark">V</span>valvra<span class="brand-dot">.</span></a>
+        <a class="brand" href="/" aria-label="@Text.Get("Valvra startsida")" data-i18n-aria-label="Valvra startsida"><svg class="brand-symbol" aria-hidden="true"><use href="/icons.svg#brand"></use></svg><span>valvra<span class="brand-dot">.</span></span></a>
         <p class="sidebar-caption" data-i18n="ORGANISATIONENS VALV">@Text.Get("ORGANISATIONENS VALV")</p>
         <nav aria-label="@Text.Get("Huvudmeny")" data-i18n-aria-label="Huvudmeny">
-            <a class="nav-item active" data-view="vault" href="/resources"><span aria-hidden="true">◇</span><span data-i18n="Resurser">@Text.Get("Resurser")</span></a>
-            <a class="nav-item" data-view="groups" href="/groups"><span aria-hidden="true">▤</span><span data-i18n="Resursgrupper">@Text.Get("Resursgrupper")</span></a>
-            <a class="nav-item" data-view="licenses" href="/licenses"><span aria-hidden="true">▧</span><span data-i18n="Licensöversikt">@Text.Get("Licensöversikt")</span></a>
-            <a class="nav-item" data-view="audit" href="/audit" id="audit-nav" hidden><span aria-hidden="true">◷</span><span data-i18n="Auditlogg">@Text.Get("Auditlogg")</span></a>
-            <a class="nav-item" data-view="settings" href="/settings" id="settings-nav" hidden><span aria-hidden="true">⚙</span><span data-i18n="Administration">@Text.Get("Administration")</span></a>
+            <a class="nav-item active" data-view="vault" href="/resources"><svg class="icon" aria-hidden="true"><use href="/icons.svg#resources"></use></svg><span data-i18n="Resurser">@Text.Get("Resurser")</span></a>
+            <a class="nav-item" data-view="groups" href="/groups"><svg class="icon" aria-hidden="true"><use href="/icons.svg#folder"></use></svg><span data-i18n="Resursgrupper">@Text.Get("Resursgrupper")</span></a>
+            <a class="nav-item" data-view="licenses" href="/licenses"><svg class="icon" aria-hidden="true"><use href="/icons.svg#licenses"></use></svg><span data-i18n="Licensöversikt">@Text.Get("Licensöversikt")</span></a>
+            <a class="nav-item" data-view="audit" href="/audit" id="audit-nav" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#audit"></use></svg><span data-i18n="Auditlogg">@Text.Get("Auditlogg")</span></a>
+            <a class="nav-item" data-view="settings" href="/settings" id="settings-nav" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#settings"></use></svg><span data-i18n="Administration">@Text.Get("Administration")</span></a>
         </nav>
-        <div class="sidebar-footer"><span class="status-dot"></span><span>Windows SSO</span><p id="identity" data-i18n="Verifierar identitet…">@Text.Get("Verifierar identitet…")</p><span class="small" data-i18n="Öppen källkod · EUPL-1.2">@Text.Get("Öppen källkod · EUPL-1.2")</span></div>
+        <div class="sidebar-footer">
+            <div class="sidebar-account">
+                <span class="avatar"><svg class="icon" aria-hidden="true"><use href="/icons.svg#user"></use></svg></span>
+                <div><p id="identity" data-i18n="Verifierar identitet…">@Text.Get("Verifierar identitet…")</p><div class="identity-provider"><span class="status-dot"></span><span>Windows SSO</span></div></div>
+            </div>
+            <span class="small" data-i18n="Öppen källkod · EUPL-1.2">@Text.Get("Öppen källkod · EUPL-1.2")</span>
+        </div>
     </aside>
     <main id="main-content" tabindex="-1">
-        <header class="topbar"><span><span data-i18n="Arbetsyta">@Text.Get("Arbetsyta")</span> <span class="slash">/</span> <span id="breadcrumb" data-i18n="Resurser">@Text.Get("Resurser")</span></span><div class="language-control"><label for="language-select" data-i18n="Språk">@Text.Get("Språk")</label><select id="language-select" data-language-picker><option value="sv" lang="sv">Svenska</option><option value="en" lang="en">English</option></select></div><button class="quiet" id="refresh" data-i18n="Uppdatera">@Text.Get("Uppdatera")</button></header>
+        <header class="topbar">
+            <span><span data-i18n="Arbetsyta">@Text.Get("Arbetsyta")</span> <span class="slash">/</span> <span id="breadcrumb" data-i18n="Resurser">@Text.Get("Resurser")</span></span>
+            <div class="language-control">
+                <svg class="icon" aria-hidden="true"><use href="/icons.svg#globe"></use></svg>
+                <label class="visually-hidden" for="language-select" data-i18n="Språk">@Text.Get("Språk")</label>
+                <select id="language-select" data-language-picker>
+                    <option value="sv" lang="sv">Svenska</option>
+                    <option value="en" lang="en">English</option>
+                </select>
+            </div>
+            <button type="button" class="quiet" id="refresh"><svg class="icon" aria-hidden="true"><use href="/icons.svg#refresh"></use></svg><span data-i18n="Uppdatera">@Text.Get("Uppdatera")</span></button>
+        </header>
         <div id="notice" class="notice" role="status" hidden></div>
         <div id="page-error" class="notice error" role="alert" hidden></div>
-        <section class="page-heading"><div><p class="eyebrow">VALVRA</p><h1 id="page-title" tabindex="-1" data-i18n="Dina resurser">@Text.Get("Dina resurser")</h1><p id="page-description" data-i18n="Lösenord och licenser samlade kring resurserna de tillhör.">@Text.Get("Lösenord och licenser samlade kring resurserna de tillhör.")</p></div><div id="page-actions" class="actions"></div></section>
+        <section class="page-heading"><div><h1 id="page-title" tabindex="-1" data-i18n="Dina resurser">@Text.Get("Dina resurser")</h1><p id="page-description" data-i18n="Lösenord och licenser samlade kring resurserna de tillhör.">@Text.Get("Lösenord och licenser samlade kring resurserna de tillhör.")</p></div><div id="page-actions" class="actions"></div></section>
         <section id="content" aria-labelledby="page-title"><div class="empty"><h2 data-i18n="Öppnar valvet">@Text.Get("Öppnar valvet")</h2><p data-i18n="Kontrollerar din identitet och anslutningen till auditdatabasen.">@Text.Get("Kontrollerar din identitet och anslutningen till auditdatabasen.")</p></div></section>
-        <footer class="main-footer"><span data-i18n="Åtkomst kontrolleras av servern. Visning, kopiering och ändringar auditeras.">@Text.Get("Åtkomst kontrolleras av servern. Visning, kopiering och ändringar auditeras.")</span><span class="build-version">Valvra @Valvra.Web.BuildInformation.Version</span></footer>
+        <footer class="main-footer"><div><svg class="icon" aria-hidden="true"><use href="/icons.svg#shield"></use></svg><span data-i18n="Åtkomst kontrolleras av servern. Visning, kopiering och ändringar auditeras.">@Text.Get("Åtkomst kontrolleras av servern. Visning, kopiering och ändringar auditeras.")</span></div><span class="build-version">Valvra @Valvra.Web.BuildInformation.Version</span></footer>
     </main>
     <dialog id="dialog" aria-labelledby="dialog-title" aria-modal="true"><form id="dialog-form"><div class="dialog-heading"><h2 id="dialog-title" tabindex="-1"></h2><button type="button" class="icon-button" id="close-dialog" aria-label="@Text.Get("Stäng dialog")" data-i18n-aria-label="Stäng dialog">×</button></div><div id="dialog-content"></div><p id="dialog-error" class="error" role="alert"></p><div id="dialog-actions" class="actions"></div></form></dialog>
 </body>

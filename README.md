@@ -2,7 +2,7 @@
 
 An open-source password manager for organizations, built with .NET. Passwords and software licenses belong to resources in a hierarchical tree. Access is granted to AD users and groups, with separate permissions to read, modify and administer. Temporary read access and signed audit records are included.
 
-The interface and installation wizard are available in **Swedish and English**. Choose **Language** in the header; your choice is remembered between visits. See [language support and how to add translations](docs/LOCALIZATION.md).
+The interface and installation wizard are available in **Swedish and English**. Use the language menu in the header to switch languages. Valvra remembers your choice between visits. See [language support and how to add translations](docs/LOCALIZATION.md).
 
 **License: EUPL-1.2.** Free to use in the public sector, businesses and privately under the [license terms](LICENSE). The project is under development; do not use real secrets until installation, recovery and a security review have been verified in your environment.
 
@@ -14,7 +14,7 @@ The interface and installation wizard are available in **Swedish and English**. 
 - **Plan an upgrade** by running `.\Valvra.Setup.exe plan` in the extracted target package. Select the IIS site to see its installed build, the package build and any pending vault migrations while it is running.
 - **Apply the upgrade** with `.\Valvra.Setup.exe upgrade` from the same package. Setup checks the target again, stops the dedicated pool and waits for its workers. Confirm the coordinated backup when prompted. Setup migrates the vault, grants the runtime account access to mapped vault tables, installs the program files and restores the previous pool state. A failed upgrade after downtime can be retried from the same package or recovered from backup. [Database account requirements](docs/DATABASES.md#server-setup-account)
 
-**Upgrading an existing site?** From 1.4.0, follow the [1.4.1 upgrade checklist](docs/OPERATIONS.md#update-to-141). Both databases keep their current schemas. From 1.3.0, follow the [vault migration procedure](docs/GLOBAL-ROLES-UPGRADE.md). Open `Upgrade.html` in the extracted target package for the offline guide. In builds with the web guide, open **Administration → About Valvra → Open upgrade guide** to check the ZIP file and prepare a printable plan.
+**Upgrading an existing site?** From 1.4.0 or 1.4.1, follow the [1.4.2 upgrade checklist](docs/OPERATIONS.md#update-to-142). Both databases keep their current schemas. From 1.3.0, follow the [vault migration procedure](docs/GLOBAL-ROLES-UPGRADE.md). Open `Upgrade.html` in the extracted target package for the offline guide. In builds with the web guide, open **Administration → About Valvra → Open upgrade guide** to check the ZIP file and prepare a printable plan.
 
 ### 1. Prepare the server
 
@@ -30,9 +30,9 @@ For Kerberos SSO with a custom IIS service identity, the AD administrator must r
 
 ### 2. Publish and install
 
-Download `Valvra-1.4.1-win-x64.zip` from [release 1.4.1](https://github.com/twids/Valvra/releases/tag/v1.4.1). Check the file's SHA-256 against the release's `SHA256SUMS.txt` and extract it on the server. The package contains the application, `Valvra.Setup.exe`, `Install-Iis.ps1`, SQL scripts and documentation. A fresh installation requires an empty vault. See [the changelog](CHANGELOG.md).
+Download `Valvra-1.4.2-win-x64.zip` from [release 1.4.2](https://github.com/twids/Valvra/releases/tag/v1.4.2). Check the file's SHA-256 against the release's `SHA256SUMS.txt` and extract it on the server. The package contains the application, `Valvra.Setup.exe`, `Install-Iis.ps1`, SQL scripts and documentation. A fresh installation requires an empty vault. See [the changelog](CHANGELOG.md).
 
-To build from source instead, use tag `v1.4.1` and the .NET 10 SDK from the repository root:
+To build from source, check out tag `v1.4.2` and run the following commands with the .NET 10 SDK from the repository root.
 
 ```powershell
 dotnet restore
@@ -85,7 +85,9 @@ This version requires an **empty vault for a fresh installation**. Conversion of
 
 Create a resource group, create a resource and grant an AD group read or modify permission. Then add passwords or licenses. Access administrators do not automatically receive permission to read secrets; their read access must also be granted explicitly.
 
-Open **Settings** for routine administration: change the directory server and search bases, test the connection or grant global permissions to individual user accounts. **Save settings** verifies the connection and your account before saving; directory changes apply to new requests without a restart or one-time code. Databases and certificates are still changed through the operator's setup workflow. See [settings, roles and identity modules](docs/SETTINGS.md).
+On **Resources**, press **Ctrl+K** (**⌘K** on Mac) to search by resource name, account title or license product. Choose **My accounts** to browse the accounts you can access, or **Filters and view** to narrow the resource list by name and group.
+
+Open **Administration** to change the directory server and search bases, test the connection or grant global permissions to individual user accounts. **Save settings** verifies the connection and your account before saving. Directory changes apply to new requests without a restart or one-time code. Databases and certificates are still changed through the operator's setup workflow. See [settings, roles and identity modules](docs/SETTINGS.md).
 
 Open a group name in **Resource groups** to view its resources and navigate to subgroups. Resources in subgroups are included by default; uncheck **Include subgroups** to show only the group's own resources. Search and filters are retained when you open a resource and return. Breadcrumbs show the path through the groups you can access. Group administration actions are available under **Group actions**.
 
