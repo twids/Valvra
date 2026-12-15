@@ -1,10 +1,8 @@
 # Languages
 
-Valvra provides Swedish and English interfaces in the same application. Choose **Language** in the header. The choice also applies to the installation wizard and the separate demo mode.
+Choose **Svenska** or **English** in the header. In the vault and the synthetic demo, the language menu sits next to the globe icon. In the installation wizard, look for **Språk** or **Language**.
 
 On the first visit, the browser's language preferences are used if they include Swedish or English. Otherwise, Swedish is used. An explicit choice is stored in `Valvra.Language` for one year, for this website and browser. Changing language does not reload the page: installation fields retain their values. On reload, the usual rules for unsaved forms apply. No form values or secrets are stored in the language preference.
-
-Choose **Language → English** in the header. The choice is remembered for subsequent visits and also applies to the installation wizard and the synthetic demo. No separate installation is needed.
 
 ## What is translated?
 

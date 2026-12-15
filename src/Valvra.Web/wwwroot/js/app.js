@@ -6,9 +6,10 @@
     const t = (key, values) => i18n.message(key, values);
     const friendlyAccount=(name,sam)=>[name,sam].filter(value=>typeof value==="string"&&value.trim()&&!/S-\d-(?:\d+-)*\d+/i.test(value)).filter((value,index,all)=>all.indexOf(value)===index).join(" · ")||t("Okänt eller borttaget konto");
     const state = { session: null, groups: [], resources: [], profiles: [], view: "vault", resource: null, group: null,
-        accountOverview: false, accountQuery: "", accountOffset: 0, selectedHit: null,
+        vaultQuery: "", accountOverview: false, accountQuery: "", accountOffset: 0, selectedHit: null, resourceFiltersOpen: null,
         resourceSearch: "", resourceGroup: "", resourceIncludeSubgroups: true, groupDirectorySearch: "", groupSearch: "", groupIncludeSubgroups: true, resourceLayout:"cards", resourceSort:"name", collapsedGroups:new Set(), contentFilters:{}, licenseFilters:{}, auditFilters: {} };
     let renderEpoch = 0;
+    let starting = false;
     let routeReady = false, routeUnavailable = false, historyKey, activePath, pendingPath;
     const viewSnapshots = new Map();
     let secretTimer;
@@ -27,6 +28,21 @@
     let lastActivity = Date.now();
     const node = (tag, text, className) => { const n = document.createElement(tag); if (text !== undefined) i18n.setText(n, text); if (className) n.className = className; return n; };
     const button = (text, action, style = "", guard = true) => { const n = node("button", text, "button " + style); n.type = "button"; let running = false; n.addEventListener("click", () => safely(async () => { if (!guard) return action(); if (running) return; running = true; n.setAttribute("aria-disabled", "true"); try { await action(); } finally { running = false; n.removeAttribute("aria-disabled"); } })); return n; };
+    function icon(name) {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        const use = document.createElementNS(ns, "use");
+        svg.setAttribute("class", "icon");
+        svg.setAttribute("aria-hidden", "true");
+        use.setAttribute("href", "/icons.svg#" + name);
+        svg.append(use);
+        return svg;
+    }
+    function actionButton(symbol, label, action, style) {
+        const control = button(undefined, action, style);
+        control.append(icon(symbol), node("span", label));
+        return control;
+    }
     function routeLink(text, route, style = "") {
         const link = node("a", text, "button " + style); link.href = navigation.url(route); bindRouteLink(link); return link;
     }
@@ -34,15 +50,19 @@
         link.addEventListener("click", event => {
             if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
-            if (!routeReady) { pendingPath = link.getAttribute("href"); return; }
+            if (!routeReady) {
+                pendingPath = link.getAttribute("href");
+                safely(start);
+                return;
+            }
             safely(() => navigate(link.getAttribute("href")));
         });
     }
     // Filter snapshots stay in this page's memory. Browser history stores an opaque key only.
     function rememberView() {
         if (!historyKey) return;
-        viewSnapshots.set(historyKey, { accountOverview: state.accountOverview, accountQuery: state.accountQuery, accountOffset: state.accountOffset, selectedHit: state.selectedHit,
-            resourceSearch: state.resourceSearch, resourceGroup: state.resourceGroup,
+        viewSnapshots.set(historyKey, { vaultQuery: state.vaultQuery, accountOverview: state.accountOverview, accountQuery: state.accountQuery, accountOffset: state.accountOffset, selectedHit: state.selectedHit,
+            resourceSearch: state.resourceSearch, resourceGroup: state.resourceGroup, resourceFiltersOpen: state.resourceFiltersOpen,
             resourceIncludeSubgroups: state.resourceIncludeSubgroups, resourceLayout:state.resourceLayout, resourceSort:state.resourceSort, groupSearch: state.groupSearch, groupDirectorySearch: state.groupDirectorySearch,
             groupIncludeSubgroups: state.groupIncludeSubgroups, licenseFilters:{...state.licenseFilters}, auditFilters: { ...state.auditFilters } });
     }
@@ -77,6 +97,8 @@
             window.history[initial ? "replaceState" : "pushState"]({ valvraEntry: historyKey }, "", canonical);
         }
         activePath = canonical; routeReady = true;
+        // Keep the entry for Back, but skip a read of the page the user already left.
+        if (initial && pendingPath) return;
         const opener = document.activeElement;
         const rendering = render();
         const epoch = renderEpoch;
@@ -156,11 +178,19 @@
         const content = $("dialog-content");
         content.className = "";
         delete content.dataset.importCleared;
-        const actions = $("dialog-actions"); actions.append(button(t(options.back ? "← Tillbaka" : submit ? "Avbryt" : "Stäng"), dismissDialog));
-        if (submit) { const save = node("button", submitLabel, "button primary"); save.type = "submit"; actions.append(save); }
+        const actions = $("dialog-actions");
+        const cancel = button(t(options.back ? "← Tillbaka" : submit ? "Avbryt" : "Stäng"), dismissDialog);
+        const controls = [cancel];
+        actions.append(cancel);
+        if (submit) {
+            const save = node("button", submitLabel, "button primary");
+            save.type = "submit";
+            controls.push(save);
+            (options.submitParent || actions).append(save);
+        }
         $("dialog-form").onsubmit = async event => {
             event.preventDefault(); if (!submit || !$("dialog").open || document.hidden || !document.hasFocus() || activeSubmission===dialogInstance) return;
-            const controls = Array.from(actions.querySelectorAll("button")); controls.forEach(x => x.disabled = true);
+            controls.forEach(x => x.disabled = true);
             const submittedInstance=dialogInstance;activeSubmission=submittedInstance;let completed=false;
             try { const message = await submit(); if (message === false) return;completed=true;
                 const sameDialog=submittedInstance===dialogInstance;if(sameDialog)closeDialog();
@@ -224,20 +254,60 @@
         });
         grid.append(body); wrap.append(grid); parent.append(wrap); return grid;
     }
-    function panel(parent, title, actions = []) { const p = node("section", undefined, "panel"); const top = node("div", undefined, "panel-heading"); top.append(node("h2", title)); const a = node("div", undefined, "actions"); a.append(...actions); top.append(a); p.append(top); parent.append(p); return p; }
-    async function load() {
-        [state.groups, state.resources, state.profiles] = await Promise.all([api("/groups"), api("/resources"), api("/ldap-profiles")]);
-        if (state.resourceGroup && !state.groups.some(x => x.id === state.resourceGroup)) state.resourceGroup = "";
-        if (!routeReady) {
-            await navigate(window.location.pathname, { initial: true });
-            const queued = pendingPath; pendingPath = null;
-            if (queued) await navigate(queued);
+    function panel(parent, title, actions = [], symbol) {
+        const section = node("section", undefined, "panel");
+        const top = node("div", undefined, "panel-heading");
+        const heading = node("h2", title);
+        const controls = node("div", undefined, "actions");
+        if (symbol) {
+            const label = node("div", undefined, "panel-label");
+            label.append(icon(symbol), heading);
+            top.append(label);
+        } else top.append(heading);
+        controls.append(...actions);
+        top.append(controls);
+        section.append(top);
+        parent.append(section);
+        return section;
+    }
+    async function load(isCurrent = () => true) {
+        const lists = await Promise.all([api("/groups"), api("/resources"), api("/ldap-profiles")]);
+        if (!isCurrent()) return false;
+        [state.groups, state.resources, state.profiles] = lists;
+        if (state.resourceGroup && !state.groups.some(x => x.id === state.resourceGroup)) {
+            state.resourceGroup = "";
+            state.resourceIncludeSubgroups = true;
         }
-        else { resolveRoute(navigation.parse(window.location.pathname)); await render(); }
+        if (routeReady) {
+            resolveRoute(navigation.parse(window.location.pathname));
+            return render();
+        }
+        await navigate(window.location.pathname, { initial: true });
+        const queued = pendingPath;
+        pendingPath = null;
+        if (queued) await navigate(queued);
+    }
+    async function refreshView() {
+        if (!routeReady) return start();
+        const refresh = $("refresh");
+        if (refresh.hasAttribute("aria-busy")) return;
+        const epoch = renderEpoch, instance = dialogInstance;
+        const current = () => epoch === renderEpoch && instance === dialogInstance;
+        clearNotice();
+        refresh.setAttribute("aria-busy", "true");
+        refresh.setAttribute("aria-disabled", "true");
+        try {
+            if (await load(current) && instance === dialogInstance) notice(t("Vyn har uppdaterats."));
+        } catch (error) {
+            if (current()) throw error;
+        } finally {
+            refresh.removeAttribute("aria-busy");
+            refresh.removeAttribute("aria-disabled");
+        }
     }
     async function render() {
         closeActionMenu?.();
-        const settingsEpoch = ++renderEpoch;
+        const epoch = ++renderEpoch;
         $("page-actions").replaceChildren();
         $("content").removeAttribute("aria-busy");
         $("content").replaceChildren(); i18n.setText($("breadcrumb"), { vault: t("Resurser"), groups: t("Resursgrupper"), licenses: t("Licensöversikt"), audit: t("Auditlogg"), settings: t("Administration") }[state.view]);
@@ -246,33 +316,47 @@
             heading(t("Vyn är inte tillgänglig"), t("Länken är ogiltig, innehållet är borttaget eller du saknar behörighet."), [routeLink(t("← Alla resurser"), {view: "vault"})]);
             if(state.session.isGlobalAdministrator){hint($("content"),t("Kontrollera uttryckliga åtkomstundantag i Administration. Att öppna sidan återställer inte åtkomsten."));$("content").append(routeLink(t("Uttryckliga åtkomstundantag"),{view:"settings",section:"people"}));}return;
         }
-        const progress=node("p",t("Läser in…"),"hint");progress.setAttribute("role","status");$("content").append(progress);$("content").setAttribute("aria-busy","true");
+        const progress = node("p", t("Läser in…"), "hint");
+        progress.setAttribute("role", "status");
+        $("content").append(progress);
+        $("content").setAttribute("aria-busy", "true");
         try {
-        if (state.view === "vault") { if (state.resource) await resourcePage(); else resourcesPage(); }
-        else if (state.view === "groups") { if (state.resource) await resourcePage(); else if (state.group) groupPage(); else groupsPage(); }
-        else if (state.view === "licenses") await licenseOverview();
-        else if (state.view === "settings") await window.ValvraSettings.render({state, api, node, button, field, select, directoryPicker, friendlyAccount, groupPath, panel, table, hint, heading, dialog, notice, t, render, refreshSession, routeLink,
-            openImport:() => window.ValvraImport.open({state, api, node, button, field, select, hint, table, dialog, notice, load, t}), isCurrent: () => settingsEpoch === renderEpoch});
-        else await auditPage();
-        } catch(error) {
-            if(settingsEpoch!==renderEpoch)return;
-            const failure=node("section",undefined,"panel");failure.append(node("h2",t("Vyn kunde inte läsas")),node("p",error.message));
-            failure.append(button(t("Försök igen"),()=>render(),"primary"));$("content").append(failure);
+            if (state.resource) await resourcePage();
+            else if (state.view === "vault") resourcesPage();
+            else if (state.view === "groups") {
+                if (state.group) groupPage();
+                else groupsPage();
+            } else if (state.view === "licenses") await licenseOverview();
+            else if (state.view === "settings") await window.ValvraSettings.render({
+                state, api, node, button, field, select, directoryPicker, friendlyAccount, groupPath, panel, table,
+                hint, heading, dialog, notice, t, render, refreshSession, routeLink,
+                openImport: () => window.ValvraImport.open({state, api, node, button, field, select, hint, table, dialog, notice, load, t}),
+                isCurrent: () => epoch === renderEpoch
+            });
+            else await auditPage();
+            return epoch === renderEpoch;
+        } catch (error) {
+            if (epoch !== renderEpoch) return false;
+            const failure = node("section", undefined, "panel");
+            failure.append(node("h2", t("Vyn kunde inte läsas")), node("p", error.message), button(t("Försök igen"), render, "primary"));
+            $("content").append(failure);
+            return false;
         } finally {
-            progress.remove();if(settingsEpoch===renderEpoch)$("content").removeAttribute("aria-busy");
+            progress.remove();
+            if (epoch === renderEpoch) $("content").removeAttribute("aria-busy");
         }
     }
     function appendImportAction() {
         if (!state.session.isAccessAdministrator) return;
         if (state.resources.some(x => (x.permissions & 5) === 5) || state.groups.some(x => x.canManage && (x.permissions & 5) === 5))
-            $("page-actions").append(button(t("Importera lösenord"), () => window.ValvraImport.open({state, api, node, button, field, select, hint, table, dialog, notice, load, t})));
+            $("page-actions").append(actionButton("upload", t("Importera lösenord"), () => window.ValvraImport.open({state, api, node, button, field, select, hint, table, dialog, notice, load, t})));
     }
     function overviewSwitch() {
         const group = node("div", undefined, "overview-switch");
         group.setAttribute("role", "group");
         group.setAttribute("aria-label", t("Översikt"));
         for (const [accounts, label] of [[false, t("Resurser")], [true, t("Mina konton")]]) {
-            const control = button(label, async () => {
+            const control = actionButton(accounts ? "user" : "resources", label, async () => {
                 if (state.accountOverview === accounts) return;
                 state.accountOverview = accounts;
                 await render();
@@ -284,28 +368,47 @@
         }
         return group;
     }
-    function searchForm(parent, {label, value = "", description, onSearch, canSwitch}) {
+    function searchForm(parent, {label, value = "", description, onSearch, requireQuery = false}) {
         const form = node("form", undefined, "vault-search");
-        const input = field(form, label, "search", value);
+        const entry = node("div", undefined, "search-entry");
+        entry.append(icon("search"));
+        const input = field(entry, label, "search", value);
         input.maxLength = 200;
-        const header = node("div", undefined, "vault-search-heading");
-        const caption = node("div");
-        caption.append(form.querySelector("label"));
-        if (description) {
-            const help = node("p", description, "hint");
-            help.id = "vault-search-help";
-            input.setAttribute("aria-describedby", help.id);
-            caption.append(help);
-        }
-        header.append(caption);
-        if (canSwitch) header.append(overviewSwitch());
-        form.insertBefore(header, input);
+        if (requireQuery) input.setAttribute("aria-required", "true");
+        input.setAttribute("aria-keyshortcuts", "Control+k Meta+k");
+        const shortcut = node("kbd", /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K");
+        shortcut.setAttribute("aria-hidden", "true");
+        entry.append(shortcut);
+        const caption = node("div", undefined, "vault-search-heading");
+        caption.append(entry.querySelector("label"));
+        const help = node("p", description, "hint");
+        help.id = "vault-search-help";
+        input.setAttribute("aria-describedby", help.id);
+        caption.append(help);
         const submit = node("button", t("Sök"), "button primary");
         submit.type = "submit";
-        form.append(submit);
+        form.append(caption, entry, submit);
+        const problem = node("p", t("Ange ett sökord på 1–200 tecken."), "error");
+        problem.id = "vault-search-error";
+        problem.setAttribute("role", "alert");
+        problem.hidden = true;
+        form.append(problem);
+        input.addEventListener("input", () => {
+            problem.hidden = true;
+            input.removeAttribute("aria-invalid");
+            input.setAttribute("aria-describedby", help.id);
+        });
         form.addEventListener("submit", event => {
             event.preventDefault();
-            safely(() => onSearch(input.value.trim()));
+            const query = input.value.trim();
+            if (requireQuery && !query) {
+                problem.hidden = false;
+                input.setAttribute("aria-invalid", "true");
+                input.setAttribute("aria-describedby", problem.id);
+                input.focus();
+                return;
+            }
+            safely(() => onSearch(query));
         });
         parent.append(form);
         return input;
@@ -321,39 +424,96 @@
             return;
         }
         if (canSearchContent) {
-            searchForm(content, {
+            const vault = searchForm(content, {
                 label: t("Sök i valvet"), description: t("Kontotitel, produktnamn eller resursnamn"),
-                onSearch: contentSearchDialog, canSwitch: canBrowseAccounts
+                value: state.vaultQuery, requireQuery: true,
+                onSearch: query => contentSearchDialog(query, vault)
             });
+            // Only a submitted search can be restored. Clearing or editing drops the previous term.
+            vault.addEventListener("input", () => { state.vaultQuery = ""; });
         }
         if (!state.resources.length) {
             empty(content, t("Inga resurser ännu"), state.session.isAccessAdministrator ? t("Skapa en resursgrupp, lägg till resurser och tilldela åtkomst för att öppna valvet.") : t("Be en resursägare eller behörighetsadministratör tilldela dig åtkomst."));
             if (state.session.isAccessAdministrator) content.lastElementChild.append(routeLink(t("Resursgrupper"), {view:"groups"}));
             return;
         }
-        const toolbar = node("div", undefined, "toolbar resource-toolbar");
-        const search = field(controlGroup(toolbar), t("Sök resurser"), "text", state.resourceSearch);
-        const options = node("details", undefined, "browse-options");
-        options.open = Boolean(!canSearchContent || state.resourceSearch || state.resourceGroup || state.resourceLayout !== "cards" || state.resourceSort !== "name");
-        const filters = node("div", undefined, "toolbar");
-        options.append(node("summary", t("Filter och visning")), filters);
-        const filter = select(controlGroup(filters), t("Resursgrupp"), [["", t("Alla grupper")], ...sortedGroups(state.groups).map(x => [x.id, groupPath(x.id).map(g => g.name).join(" / ")])], state.resourceGroup);
-        const tree = node("div", undefined, "check-row"); const descendants = field(tree, t("Inkludera undergrupper"), "checkbox"); descendants.checked = state.resourceIncludeSubgroups; descendants.disabled = !filter.value; filters.append(tree); options.insertBefore(toolbar, filters); content.append(options);
-        const count = node("p", undefined, "hint"); count.setAttribute("role", "status"); content.append(count);
-        const cards = node("div", undefined, "cards"); content.append(cards);
-        const paint = () => {
-            cards.replaceChildren();
-            clear.hidden = !search.value && !filter.value;
+        const bar = node("div", undefined, "overview-bar");
+        if (canBrowseAccounts) bar.append(overviewSwitch());
+        const count = node("p", undefined, "resource-count");
+        count.setAttribute("role", "status");
+        const filters = node("div", undefined, "toolbar browse-options");
+        filters.id = "resource-filters";
+        const toggle = actionButton("filters", t("Filter och visning"), () => {
+            state.resourceFiltersOpen = filters.hidden;
+            showFilters(state.resourceFiltersOpen);
+        }, "filter-toggle");
+        toggle.setAttribute("aria-controls", filters.id);
+        const search = field(controlGroup(filters), t("Sök resurser"), "text", state.resourceSearch);
+        const groups = new Map(state.groups.map(group => [group.id, group]));
+        const paths = sortedGroups(state.groups).map(group => [group.id, groupPath(group.id, groups).map(g => g.name).join(" / ")]);
+        const filter = select(controlGroup(filters), t("Resursgrupp"), [["", t("Alla grupper")], ...paths], state.resourceGroup);
+        const tree = node("div", undefined, "check-row");
+        const descendants = field(tree, t("Inkludera undergrupper"), "checkbox");
+        descendants.checked = state.resourceIncludeSubgroups;
+        filters.append(tree);
+        const layout = browseControls(filters, paint);
+        const shortcuts = layoutButtons(layout);
+        const clear = button(t("Rensa filter"), () => {
+            search.value = filter.value = "";
+            descendants.checked = true;
+            paint();
+            search.focus();
+        });
+        bar.append(count, toggle, shortcuts, clear);
+        const applied = node("div", undefined, "applied-filters");
+        const cards = node("div");
+        content.append(bar, filters, applied, cards);
+
+        function showFilters(open) {
+            filters.hidden = !open;
+            toggle.setAttribute("aria-expanded", String(open));
+            shortcuts.hidden = open;
+            clear.hidden = !open;
+            applied.hidden = open;
+        }
+        function removableFilter(label, remove) {
+            const chip = button(undefined, () => {
+                remove();
+                paint();
+                (applied.querySelector("button") || toggle).focus();
+            }, "filter-chip");
+            chip.append(node("span", label), icon("close"));
+            chip.setAttribute("aria-label", t("Ta bort filter · {filter}", {filter: label}));
+            applied.append(chip);
+        }
+        function paint() {
+            state.resourceSearch = search.value;
+            state.resourceGroup = filter.value;
+            state.resourceIncludeSubgroups = descendants.checked;
+            descendants.disabled = !filter.value;
+            clear.disabled = !search.value && !filter.value;
+            applied.replaceChildren();
+            if (search.value) removableFilter(t("Namn") + " · " + search.value, () => { search.value = ""; });
+            if (filter.value) {
+                const scope = descendants.checked ? t("Med undergrupper") : t("Endast denna grupp");
+                removableFilter(filter.selectedOptions[0].textContent + " · " + scope, () => {
+                    filter.value = "";
+                    descendants.checked = true;
+                });
+            }
             const resources = scopedResources(filter.value, descendants.checked, search.value);
             count.textContent = resources.length === 1 ? t("1 resurs visas.") : resources.length + t(" resurser visas.");
+            cards.replaceChildren();
             resourceCollection(cards, resources);
             if (!resources.length) empty(cards, t("Inga träffar"), t("Prova ett annat sökord eller en annan grupp."));
-        }; search.addEventListener("input", () => { state.resourceSearch = search.value; paint(); });
-        filter.addEventListener("change", () => { state.resourceGroup = filter.value; descendants.disabled = !filter.value; paint(); });
-        descendants.addEventListener("change", () => { state.resourceIncludeSubgroups = descendants.checked; paint(); });
-        browseControls(filters,paint);
-        const clear=button(t("Rensa filter"),()=>{search.value="";filter.value="";descendants.checked=true;descendants.disabled=true;state.resourceSearch="";state.resourceGroup="";state.resourceIncludeSubgroups=true;paint();search.focus();});
-        toolbar.append(clear);
+        }
+        search.addEventListener("input", paint);
+        filter.addEventListener("change", () => {
+            if (!filter.value) descendants.checked = true;
+            paint();
+        });
+        descendants.addEventListener("change", paint);
+        showFilters(state.resourceFiltersOpen ?? !canSearchContent);
         paint();
     }
     function contentHitRow(hit, resource, groupsById, includeType = false) {
@@ -361,21 +521,21 @@
             ? groupPath(resource.groupId, groupsById).map(group => group.name).concat(resource.name).join(" / ")
             : hit.resourceName;
         const context = hit.title + " · " + path;
-        const open = button(hit.title, () => openContentHit(hit));
+        const open = button(hit.title, () => openContentHit(hit), "content-hit");
         open.setAttribute("aria-label", context);
         const copy = hit.kind === "account" && hit.id && (resource?.permissions & 2)
             ? copyButton(hit, t("Kopiera lösenord"), context) : "";
         const row = [open];
-        if (includeType) row.push(hit.kind === "license" ? t("Licens") : t("Konto"));
+        if (includeType) row.push(node("span", hit.kind === "license" ? t("Licens") : t("Konto"), "hit-type"));
         return [...row, path, copy];
     }
     function accountsOverview(content) {
         const input = searchForm(content, {
             label: t("Sök efter kontotitel"), value: state.accountQuery,
-            onSearch: query => showPage(query, 0), canSwitch: true
+            description: t("Sök bland konton i alla dina resurser. Lösenord visas inte."),
+            onSearch: query => showPage(query, 0)
         });
-        const section = panel(content, t("Mina konton"));
-        section.classList.add("account-overview");
+        content.append(overviewSwitch());
         const clear = button(t("Rensa sökning"), () => {
             input.value = "";
             input.focus();
@@ -383,9 +543,9 @@
         });
         const status = node("p"), list = node("div"), actions = node("div", undefined, "actions");
         status.setAttribute("role", "status");
-        const summary = node("div", undefined, "account-summary");
-        summary.append(status, clear);
-        section.append(summary, list, actions);
+        const section = panel(content, t("Mina konton"), [status, clear]);
+        section.classList.add("account-overview");
+        section.append(list, actions);
         const groupsById = new Map(state.groups.map(group => [group.id, group]));
         const resources = new Map(state.resources.map(resource => [resource.id, resource]));
         let requestId = 0;
@@ -420,13 +580,21 @@
         }
         showPage(state.accountQuery, state.accountOffset);
     }
-    function contentSearchDialog(initialQuery = "") {
-        const body = dialog(t("Sök i valvet"), t("Sök"), search);
-        const input = field(body, t("Kontotitel, produktnamn eller resursnamn"), "search", "", true);
+    function contentSearchDialog(initialQuery = "", source) {
+        const bar = node("div", undefined, "vault-query");
+        const input = field(bar, t("Kontotitel, produktnamn eller resursnamn"), "search", "", true);
+        const body = dialog(t("Sök i valvet"), t("Sök"), search, {submitParent: bar});
+        body.classList.add("vault-results");
         input.maxLength = 200;
+        // A populated search input otherwise consumes Escape before the dialog sees it.
+        input.addEventListener("keydown", event => {
+            if (event.key !== "Escape" || event.isComposing) return;
+            event.preventDefault();
+            dismissDialog();
+        });
         const status = node("p", undefined, "hint"), results = node("div");
         status.setAttribute("role", "status");
-        body.append(status, results);
+        body.append(bar, status, results);
         let generation = 0;
         input.addEventListener("input", () => {
             generation++;
@@ -434,18 +602,21 @@
             status.textContent = "";
             $("dialog-error").textContent = "";
         });
-        input.value = initialQuery; input.focus();
+        input.value = initialQuery;
+        input.focus();
         if (initialQuery) $("dialog-form").requestSubmit();
 
         async function search() {
             const query = input.value.trim();
             results.replaceChildren();
             $("dialog-error").textContent = "";
+            input.focus();
             if (!query) {
                 status.textContent = t("Ange ett sökord på 1–200 tecken.");
-                input.focus();
                 return false;
             }
+            state.vaultQuery = query;
+            if (source) source.value = query;
             const searchId = ++generation;
             const resources = scopedResources("", true, query);
             const groupsById = new Map(state.groups.map(group => [group.id,group]));
@@ -533,24 +704,54 @@
         return navigate(navigation.url({view: "licenses"}));
     }
     function browseControls(toolbar, paint) {
-        const layout=select(controlGroup(toolbar),t("Visning"),[["cards",t("Kort")],["list",t("Kompakt lista")]],state.resourceLayout);
-        const sort=select(controlGroup(toolbar),t("Sortering"),[["name",t("Namn A–Ö")],["reverse",t("Namn Ö–A")],["group",t("Resursgrupp")]],state.resourceSort);
-        layout.addEventListener("change",()=>{state.resourceLayout=layout.value;paint();});sort.addEventListener("change",()=>{state.resourceSort=sort.value;paint();});
+        const layout = select(controlGroup(toolbar), t("Visning"), [["cards", t("Kort")], ["list", t("Kompakt lista")]], state.resourceLayout);
+        const sort = select(controlGroup(toolbar), t("Sortering"), [["name", t("Namn A–Ö")], ["reverse", t("Namn Ö–A")], ["group", t("Resursgrupp")]], state.resourceSort);
+        layout.addEventListener("change", () => { state.resourceLayout = layout.value; paint(); });
+        sort.addEventListener("change", () => { state.resourceSort = sort.value; paint(); });
+        return layout;
+    }
+    function layoutButtons(layout) {
+        const group = node("div", undefined, "layout-switch");
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", t("Resursvisning"));
+        for (const option of layout.querySelectorAll("option")) {
+            const control = button(undefined, () => {
+                if (layout.value === option.value) return;
+                layout.value = option.value;
+                layout.dispatchEvent(new Event("change"));
+            });
+            control.append(icon(option.value));
+            control.title = option.textContent;
+            control.setAttribute("aria-label", option.textContent);
+            const update = () => control.setAttribute("aria-pressed", String(layout.value === option.value));
+            layout.addEventListener("change", update);
+            update();
+            group.append(control);
+        }
+        return group;
     }
     function resourceCollection(parent, resources, level="h2") {
-        const path=id=>groupPath(id).map(x=>x.name).join(" / ");
+        const paths = resourcePaths(resources);
+        const path = id => paths.get(id);
         const ordered=[...resources].sort((a,b)=>(state.resourceSort==="group" ? path(a.groupId).localeCompare(path(b.groupId),i18n.locale) : 0)
             || (state.resourceSort==="reverse" ? -1 : 1)*a.name.localeCompare(b.name,i18n.locale)||a.id.localeCompare(b.id));
         parent.className=state.resourceLayout==="list" ? "resource-list" : "cards";
-        if(state.resourceLayout!=="list"){resourceCards(parent,ordered,level);return;}
+        if(state.resourceLayout!=="list"){resourceCards(parent,ordered,level,paths);return;}
         if(!ordered.length)return;
         table(parent,[t("Namn"),t("Resursgrupp"),t("Din åtkomst"),t("Åtgärder")],ordered.map(resource=>{
-            const open=routeLink(t("Öppna resurs →"),state.view==="groups"&&state.group ? {view:"groups",groupId:state.group.id,resourceId:resource.id} : {view:"vault",resourceId:resource.id});
-            open.setAttribute("aria-label",t("Öppna resurs · ")+resource.name);
+            const open = resourceLink(resource, t("Öppna resurs →"));
             const actions=node("div",undefined,"actions"); actions.append(open);
             if(resource.canManage) actions.append(resourceAccessButton(resource));
             return [node("strong",resource.name),path(resource.groupId),rights(resource.permissions)||t("Behörighetsadministration"),actions];
         })).classList.add("mobile-records");
+    }
+    function resourcePaths(resources) {
+        const groups = new Map(state.groups.map(group => [group.id, group]));
+        const paths = new Map();
+        for (const {groupId} of resources) {
+            if (!paths.has(groupId)) paths.set(groupId, groupPath(groupId, groups).map(group => group.name).join(" / "));
+        }
+        return paths;
     }
     function sortedGroups(groups) { return [...groups].sort((a, b) => a.name.localeCompare(b.name, i18n.locale) || a.id.localeCompare(b.id)); }
     function groupPath(id, byId = new Map(state.groups.map(group => [group.id, group]))) {
@@ -574,22 +775,34 @@
         const term = query.trim().toLocaleLowerCase(i18n.locale);
         return state.resources.filter(resource => (!ids || ids.has(resource.groupId)) && resource.name.toLocaleLowerCase(i18n.locale).includes(term));
     }
-    function resourceCards(parent, resources, headingLevel = "h2") {
+    function resourceLink(resource, label) {
+        const open = routeLink(label, state.view === "groups" && state.group
+            ? {view: "groups", groupId: state.group.id, resourceId: resource.id} : {view: "vault", resourceId: resource.id});
+        open.setAttribute("aria-label", t("Öppna resurs · ") + resource.name);
+        return open;
+    }
+    function resourceCards(parent, resources, headingLevel = "h2", paths = resourcePaths(resources)) {
         resources.forEach(resource => {
-            const card = node("article", undefined, "card"); const top = node("div", undefined, "card-top"); top.append(node("div", "◇", "resource-icon"), node("span", resource.canManage ? t("Administrerar") : t("Tilldelad åtkomst"), "badge"));
-            const path = groupPath(resource.groupId).map(group => group.name).join(" / ");
-            const open = routeLink(undefined, state.view === "groups" && state.group
-                ? {view: "groups", groupId: state.group.id, resourceId: resource.id} : {view: "vault", resourceId: resource.id});
-            open.className="resource-title";
-            open.setAttribute("aria-label", t("Öppna resurs · ") + resource.name);
-            open.append(node(headingLevel, resource.name));
-            card.append(top, open, node("p", path || t("Resursgrupp")));
-            if(resource.canManage) card.append(resourceAccessButton(resource));
+            const card = node("article", undefined, "card");
+            const top = node("div", undefined, "card-top");
+            const tile = node("div", undefined, "resource-icon");
+            tile.dataset.tint = String(resource.name.codePointAt(0) % 4);
+            tile.append(icon("cube"));
+            const badge = node("span", undefined, "badge");
+            badge.append(icon(resource.canManage ? "shield" : "user"), node("span", resource.canManage ? t("Administrerar") : t("Tilldelad åtkomst")));
+            top.append(tile, badge);
+            const open = resourceLink(resource);
+            open.className = "resource-title";
+            open.append(node(headingLevel, resource.name), icon("arrow"));
+            const path = node("p", undefined, "resource-path");
+            path.append(icon("folder"), node("span", paths.get(resource.groupId) || t("Resursgrupp")));
+            card.append(top, open, path);
+            if (resource.canManage) card.append(resourceAccessButton(resource));
             parent.append(card);
         });
     }
     function resourceAccessButton(resource) {
-        const manage=button(t("Behörigheter"),()=>accessDialog(1,resource),"resource-access");
+        const manage = actionButton("users", t("Behörigheter"), () => accessDialog(1, resource), "resource-access");
         manage.setAttribute("aria-label",t("Behörigheter")+" · "+resource.name);
         return manage;
     }
@@ -640,7 +853,7 @@
             if (visited.has(group.id)) return; visited.add(group.id);
             const item = node("li"), row = node("div", undefined, "group-item"), text = node("div", undefined, "group-summary");
             const open = routeLink(group.name, {view: "groups", groupId: group.id}, "group-open"); open.setAttribute("aria-label", t("Öppna grupp · ") + group.name);
-            text.append(open, node("p", t("Synliga resurser: {count}", {count: scopedResources(group.id, true).length})));
+            text.append(icon("folder"), open, node("p", t("Synliga resurser: {count}", {count: scopedResources(group.id, true).length})));
             row.append(text); if (group.canManage) row.append(groupManagement(group)); item.append(row); container.append(item);
             const children = sortedGroups(groups.filter(child => child.parentId === group.id && !visited.has(child.id)));
             if (nested && children.length && depth < 128) {
@@ -782,8 +995,8 @@
         const records=node("div");$("content").append(controls,records);
         const clear=button(selected ? t("Visa alla poster") : t("Rensa filter"),()=>{search.value="";filterLists();search.focus();});
         controls.append(clear);
-        const passwords = panel(records, t("Lösenord"), canAdd ? [button(t("+ Lägg till lösenord"),()=>secretDialog(),"primary")] : []);
-        const licenses = panel(records, t("Licenser"), addLicense());
+        const passwords = panel(records, t("Lösenord"), canAdd ? [button(t("+ Lägg till lösenord"),()=>secretDialog(),"primary")] : [], "key");
+        const licenses = panel(records, t("Licenser"), addLicense(), "licenses");
         const lists = [];
         function addList(parent, path, title, kind, draw) {
             const body = node("div"); parent.append(body);
@@ -1076,7 +1289,7 @@
             }
     }
     function revealButton(label, reveal, item, version) {
-        const source = button(label, () => reveal(item, version, source));
+        const source = actionButton("eye", label, () => reveal(item, version, source), "reveal-action");
         return source;
     }
     function disclosureGuard(source) {
@@ -1103,11 +1316,12 @@
     }
     function copyButton(secret, label = t("Kopiera"), context = secret.title) {
         let reset;
+        const caption = node("span", label);
         function setLabel(text) {
-            i18n.setText(copy, text);
+            i18n.setText(caption, text);
             copy.setAttribute("aria-label", text + " · " + context);
         }
-        const copy = button(label, async () => {
+        const copy = button(undefined, async () => {
             clearTimeout(reset);
             setLabel(t("Kopierar…"));
             copy.setAttribute("aria-busy", "true");
@@ -1120,6 +1334,7 @@
                 if (copied) reset = setTimeout(() => setLabel(label), 2500);
             }
         },"copy-action");
+        copy.append(icon("copy"), caption);
         copy.setAttribute("aria-label", label + " · " + context);
         return copy;
     }
@@ -1395,13 +1610,25 @@
                 if(resource?.canOpenResource!==false)body.append(routeLink(t("Öppna resursen"),{view:"vault",resourceId:license.resourceId}));
             }, "danger"));
             actions.append(actionMenu(t("Fler åtgärder"),secondary,scoped ? license.product : license.product+" · "+(resource?.name||"")));
-            const product = node("div"); product.append(node("strong", license.product), node("p", scoped ? license.vendor : (resource?.name || "") + " · " + license.vendor, "hint"));
+            const product = node("div", undefined, "license-product");
+            product.append(node("strong", license.product));
+            if (license.vendor) product.append(node("p", license.vendor, "hint"));
             if(!scoped&&resource?.canOpenResource===false)product.append(node("p",resource.path,"hint"));
             if(!scoped&&resource&&resource.canOpenResource!==false)product.append(routeLink((resource.path||groupPath(resource.groupId).map(x=>x.name).concat(resource.name).join(" / ")),{view:"vault",resourceId:resource.id}));
             const status = expiryStatus(license.expiresAt, now);
-            const expiry = node("div", status === "none" ? t("Utan slutdatum") : date(license.expiresAt));
-            if (status === "expired" || status === "soon") expiry.append(node("p", status === "expired" ? t("Utgången") : t("Förfaller inom 30 dagar"), "badge warn"));
-            return [product, `${license.assignedSeats} / ${license.seats}`, expiry, actions];
+            const expiry = node("div", undefined, "license-expiry");
+            expiry.append(node("span", status === "none" ? t("Utan slutdatum") : date(license.expiresAt)));
+            if (status === "expired" || status === "soon")
+                expiry.append(node("span", status === "expired" ? t("Utgången") : t("Förfaller inom 30 dagar"), status === "expired" ? "badge error" : "badge warn"));
+            const seats = node("div", `${license.assignedSeats} / ${license.seats}`, "license-seats");
+            if (license.seats > 0) {
+                const usage = node("meter");
+                usage.max = license.seats;
+                usage.value = license.assignedSeats;
+                usage.setAttribute("aria-hidden", "true");
+                seats.append(usage);
+            }
+            return [product, seats, expiry, actions];
         })).classList.add("mobile-records");
     }
     async function licenseOverview() {
@@ -1731,7 +1958,7 @@
                 const facts=[["ID",x.event.id],[t("Operations-ID"),x.event.operationId],[t("Korrelations-ID"),x.event.correlationId],[t("Aktör"),friendlyAccount(actor?.name,actor?.samAccountName)],[t("Operation"),x.event.action],[t("Steg"),x.event.phase],[t("Resultat"),x.event.outcome]];
                 facts.forEach(([label,value])=>details.append(node("p",label+": "+String(value??"—"),"audit-id")));
                 return [date(x.event.timestamp),node("span",friendlyAccount(actor?.name,actor?.samAccountName)),auditActionLabel(x.event.action),auditScopeLabel(x),outcome,node("span",x.signatureValid?t("Giltig signatur"):t("Ogiltig signatur"),"badge"+(x.signatureValid?"":" error")),details];
-            })).classList.add("mobile-records");
+            })).classList.add("mobile-records", "audit-events");
             } catch (error) {
                 if (epoch !== renderEpoch || requestEpoch !== paintEpoch) return;
                 if (error.status === 401 || error.status === 403) { accessChanged(); return; }
@@ -1809,6 +2036,15 @@
     window.addEventListener("popstate", () => {
         if (routeReady && window.location.pathname !== activePath) safely(() => navigate(window.location.pathname, { traversal: true }));
     });
+    document.addEventListener("keydown", event => {
+        if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) ||
+            event.key.toLowerCase() !== "k" || $("dialog").open || actionMenuElement) return;
+        const search = document.querySelector(".vault-search input");
+        if (!search || event.target !== search && event.target.closest?.("input,textarea,select,[contenteditable]")) return;
+        event.preventDefault();
+        search.focus();
+        search.select();
+    });
     $("close-dialog").addEventListener("click", dismissDialog); $("dialog").addEventListener("cancel", event => { event.preventDefault(); dismissDialog(); });
     $("dialog").addEventListener("keydown", event => {
         if (event.key !== "Tab") return;
@@ -1821,10 +2057,12 @@
     });
     $("dialog-form").addEventListener("invalid", event => { event.target.setAttribute("aria-invalid", "true"); i18n.setText($("dialog-error"), t("Kontrollera fältet ”{field}”. {reason}", {field: event.target.labels[0].textContent, reason: i18n.validation(event.target)})); }, true);
     document.addEventListener("valvra:languagechange", () => safely(async () => {
-        if (!state.session || $("dialog").open) return;
+        if (!routeReady || $("dialog").open) return;
         await render();
     }));
-    $("refresh").addEventListener("click", () => safely(async () => { await load(); notice(t("Vyn har uppdaterats.")); })); window.addEventListener("blur", protectFocusLoss);
+    $("refresh").disabled = true;
+    $("refresh").addEventListener("click", () => safely(refreshView));
+    window.addEventListener("blur", protectFocusLoss);
     document.addEventListener("visibilitychange", () => { if (document.hidden) protectFocusLoss(); });
     window.addEventListener("pagehide", event => {
         renderEpoch++;
@@ -1840,11 +2078,28 @@
         if ($("settings-nav")) $("settings-nav").hidden = !state.session.isAccessAdministrator && !state.session.isSystemAdministrator;
         if (routeReady) resolveRoute(navigation.parse(window.location.pathname));
     }
-    async function start(){
-        await i18n.ready;const progress=node("p",t("Läser in…"));progress.setAttribute("role","status");$("content").replaceChildren(progress);$("content").setAttribute("aria-busy","true");
-        try{await refreshSession();await load();}
-        catch(error){heading(t("Vyn kunde inte läsas"),t("Försök igen för att kontrollera din session och läsa aktuell metadata."));$("content").replaceChildren(node("p",error.message),button(t("Försök igen"),start,"primary"));}
-        finally{$("content").removeAttribute("aria-busy");}
+    async function start() {
+        // The audit view also uses this path to reverify a session after access changes.
+        if (starting) return;
+        starting = true;
+        $("refresh").disabled = true;
+        clearNotice();
+        try {
+            await i18n.ready;
+            const progress = node("p", t("Läser in…"));
+            progress.setAttribute("role", "status");
+            $("content").replaceChildren(progress);
+            $("content").setAttribute("aria-busy", "true");
+            await refreshSession();
+            await load();
+        } catch (error) {
+            heading(t("Vyn kunde inte läsas"), t("Försök igen för att kontrollera din session och läsa aktuell metadata."));
+            $("content").replaceChildren(node("p", error.message), button(t("Försök igen"), start, "primary"));
+            $("content").removeAttribute("aria-busy");
+        } finally {
+            starting = false;
+            $("refresh").disabled = false;
+        }
     }
     safely(async () => { await i18n.ready; await start(); });
 })();

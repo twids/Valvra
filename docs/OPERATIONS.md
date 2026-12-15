@@ -37,6 +37,14 @@ The command removes a prepared checkpoint only if the database's exact hash stil
 
 If the service overrides `VALVRA_CONFIG_DIR`, include that actual protected configuration directory and its checkpoint in the coordinated backup, file-preservation and recovery steps wherever this guide refers to `App_Data`.
 
+### Update to 1.4.2
+
+From 1.4.0 or 1.4.1, use `Valvra-1.4.2-win-x64.zip` and the [in-place upgrade checklist](#in-place-upgrade-checklist). Choose the unchanged schema path in the upgrade guide. Neither database needs a migration or data conversion.
+
+From 1.3.0, follow the [vault migration procedure](GLOBAL-ROLES-UPGRADE.md) for AccessExclusions before running 1.4.2. The audit schema is unchanged.
+
+After upgrading, verify that the footer shows 1.4.2. Use synthetic records to check search, resource filters, permissions and license details. Confirm that the icons and vault illustration load from the new package.
+
 ### Update to 1.4.1
 
 From 1.4.0, use `Valvra-1.4.1-win-x64.zip` and the [in-place upgrade checklist](#in-place-upgrade-checklist). No database migration or data conversion is required. In **Administration → About Valvra → Open upgrade guide**, choose the unchanged schema path for a manual upgrade. After the update, check the version in the footer and test search, permissions and license filtering with synthetic data.
@@ -72,7 +80,7 @@ This procedure updates an existing Windows/IIS installation on the **same Window
 3. Download the target release ZIP and its `SHA256SUMS.txt`. In PowerShell, calculate the ZIP's hash, for example:
 
    ```powershell
-   Get-FileHash -LiteralPath 'C:\Temp\Valvra-1.4.1-win-x64.zip' -Algorithm SHA256
+   Get-FileHash -LiteralPath 'C:\Temp\Valvra-1.4.2-win-x64.zip' -Algorithm SHA256
    ```
 
    Compare the complete hash with the entry for that ZIP in `SHA256SUMS.txt`. Stop if they differ.
@@ -98,7 +106,7 @@ This procedure updates an existing Windows/IIS installation on the **same Window
 2. **Exclude the existing `App_Data` directory and all its contents from replacement or deletion.** This preserves `installation.bin`, `Integrity/checkpoint.bin`, the installation ID and protected settings. Keep the existing certificates in `LocalMachine/My` and their private-key permissions.
 3. Treat configuration files separately: compare the package's `appsettings*.json` and `web.config` with the saved installed copies before replacing them. Retain local values, including `AllowedHosts`, and any IIS customizations; merge new release defaults where needed. Use the target release's application hosting configuration while retaining the site's authentication and protection settings. Do not blindly overwrite local configuration with package defaults.
 4. Keep the same application pool, service identity, HTTPS binding, Windows Authentication and Extended Protection settings. Check that the service identity can still read the application files and modify `App_Data`, and retain the IIS rule that blocks HTTP access to `App_Data`.
-5. For updates with unchanged schemas, including 1.4.0 to 1.4.1, **do not run database migrations or schema installation**. For 1.3.0 to 1.4.x, complete the [vault migration procedure](GLOBAL-ROLES-UPGRADE.md) before restarting. Runtime startup never applies migrations automatically. See [databases](DATABASES.md#migrations-from-source).
+5. For updates with unchanged schemas, including 1.4.0 or 1.4.1 to 1.4.2, **do not run database migrations or schema installation**. For 1.3.0 to 1.4.x, complete the [vault migration procedure](GLOBAL-ROLES-UPGRADE.md) before restarting. Runtime startup never applies migrations automatically. See [databases](DATABASES.md#migrations-from-source).
 
 #### 4. Restart and verify before reopening access
 

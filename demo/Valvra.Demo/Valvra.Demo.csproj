@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
     <!-- The demo has no reference to the production server, identity or storage libraries. -->
+    <Content Include="../../src/Valvra.Web/wwwroot/icons.svg" Link="wwwroot/icons.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../src/Valvra.Web/wwwroot/css/vault.svg" Link="wwwroot/css/vault.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../src/Valvra.Web/wwwroot/css/site.css" Link="wwwroot/css/site.css" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../src/Valvra.Web/wwwroot/css/compact.css" Link="wwwroot/css/compact.css" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../src/Valvra.Web/wwwroot/js/app.js" Link="wwwroot/js/app.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

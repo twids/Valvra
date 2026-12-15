@@ -8,7 +8,7 @@ async function grant(page) {
     await page.getByRole('button', {name:'+ Grant access', exact:true}).click();
 }
 
-test('permission rows show the complete schedule, source and actions at 320px', async ({page}) => {
+test('permission rows show the complete schedule, source and actions on phones and tablets', async ({page}) => {
     const before = '2026-03-09T10:00:00Z', now = '2026-03-10T10:00:00Z', after = '2026-03-11T10:00:00Z';
     await page.clock.setFixedTime(new Date(now));
     const group = {id:'parent', name:'Department' + 'x'.repeat(60), canManage:true};
@@ -42,8 +42,11 @@ test('permission rows show the complete schedule, source and actions at 320px', 
     await expect(row('Current').getByRole('button', {name:'Edit access · Current'})).toBeVisible();
     await expect(row('Current').getByRole('button', {name:'Revoke · Current'})).toBeVisible();
     await expect(owners.getByRole('button', {name:'Remove owner · Owner'})).toBeVisible();
-    for (const element of [modal, grants.locator('..'), owners.locator('..')])
-        expect(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    for (const width of [320, 720]) {
+        await page.setViewportSize({width, height:800});
+        for (const element of [modal, grants.locator('..'), owners.locator('..')])
+            expect(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
 });
 
 test('directory Enter searches, requires explicit selection, and invalidates a stale recipient', async ({page}) => {

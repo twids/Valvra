@@ -19,11 +19,17 @@ Direct links and reloads are handled by explicit server routes in both the produ
 
 ## Filters and keyboard
 
-On the resources page, **Search the vault** finds resource names, account titles and license products. Opening an account or license in a resource shows only the selected entry, even if other titles match. Choose **Show all entries** to remove the selection or edit the search to filter the entire resource. If the entry has disappeared, Valvra reports that it is unavailable. Use **Copy password** on a readable account to copy directly from search.
+On **Resources** or **My accounts**, press **Ctrl+K** (**⌘K** on Mac) to focus the main search field and select its text. The shortcut leaves dialogs and other input fields alone.
 
-The **My accounts** overview lists account titles and resource paths in pages of 50. Listing accounts never reveals a password. Use **Filters and view** to narrow the resource overview by group or change its layout. On a resource you manage, **Permissions** on the card opens access management directly. For an inherited grant or owner, **Manage in** opens the source group when you can manage it. Back returns to the original permissions dialog. Grant rows show scheduled, active, or expired validity.
+**Search the vault** finds resource names, account titles and license products. Enter a search term and press **Enter**. You can refine it in the results dialog. **Escape** closes the dialog and returns focus to the control that opened it. After you open a result, the browser's Back button restores the submitted term without running the search again. Editing the overview field clears the remembered term.
 
-Use **Resources** and **My accounts** by the search field to switch views. In **My accounts**, enter part of an account title and press Enter to search across all pages. **Clear search** returns to the full list. After opening an account, use **← My accounts** or the browser's Back button to return to the same search and page.
+Opening an account or license in a resource shows only the selected entry, even if other titles match. Choose **Show all entries** to remove the selection or edit the search to filter the entire resource. If the entry has disappeared, Valvra reports that it is unavailable. Use **Copy password** on a readable account to copy directly from search.
+
+Switch between **Cards** and **Compact list** beside **Filters and view**. Expand **Filters and view** to search resource names, choose a group, include or exclude its subgroups, or change the view and sort order. When you collapse the controls, the active filters stay visible. Select a filter to remove it, or expand the controls and choose **Clear filters** to remove them all. Your layout and sort order stay in place.
+
+Use **Resources** and **My accounts** by the search field to switch views. **My accounts** lists account titles and resource paths in pages of 50. Listing accounts never reveals a password. Enter part of an account title and press **Enter** to search across all pages. **Clear search** returns to the full list. After opening an account, use **← My accounts** or the browser's Back button to return to the same search and page.
+
+On a resource you manage, **Permissions** on the card opens access management directly. For an inherited grant or owner, **Manage in** opens the source group when you can manage it. Back returns to the original permissions dialog. Grant rows show scheduled, active, or expired validity.
 
 In **License overview**, the four filter buttons count licenses that match the search. A single license can belong to several filters. For example, a license with all seats assigned also counts towards **With assigned seats**. The heading above the results shows assigned seats for the visible licenses. **Clear filters** clears the search and selects **All licenses** while keeping the sort order.
 

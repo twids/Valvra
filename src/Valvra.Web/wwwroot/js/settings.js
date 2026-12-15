@@ -4,7 +4,11 @@
     let draft, query = "ad", busy = false, dirty = false, draftEpoch = 0;
     const roleLabels = [[32, "Behörighetsadministratör"], [64, "Systemadministratör"], [128, "Auditläsare"], [256,"Global administratör"], [512,"Licensansvarig"]];
     async function render(ui) {
-        const {state, api, node, button, field, table, hint, heading, dialog, notice, t} = ui;
+        const {state, api, node, button, field, hint, heading, dialog, notice, t} = ui;
+        const table = (parent, headers, rows, emptyMessage = t("Inga träffar")) => {
+            if (!rows.length) return hint(parent, emptyMessage);
+            ui.table(parent, headers, rows).classList.add("mobile-records");
+        };
         const friendlyAccount=ui.friendlyAccount;
         const panel=(parent,title,actions)=>{const section=ui.panel(parent,title,actions);section.classList.add("settings-panel");const body=node("div",undefined,"panel-body");section.append(body);return body;};
         const content = document.getElementById("content");
@@ -186,8 +190,7 @@
                 friendlyAccount(x.name,x.samAccountName),x.targetName+" · "+t(x.targetKind===0?"Gruppen och dess underträd":"Endast denna resurs"),new Date(x.createdAt).toLocaleString(window.ValvraI18n.locale),friendlyAccount(x.createdByName,x.createdBySamAccountName),button(t("Återställ åtkomst"),()=>{
                     const body=dialog(t("Återställ åtkomst"),t("Återställ åtkomst"),async()=>{await api(`/settings/exclusions/${x.id}/restore`,{revision:x.revision});await ui.refreshSession();await ui.render();});
                     hint(body,friendlyAccount(x.name,x.samAccountName)+" · "+x.targetName);hint(body,t("Undantaget tas bort. Personens aktuella roller och tilldelningar börjar gälla igen. Andra ärvda undantag måste återställas separat."));
-                })]));
-            if(!exclusions.length)hint(box,t("Inga uttryckliga undantag."));
+                })]), t("Inga uttryckliga undantag."));
         }
         function excludePerson() {
             const groups = new Map(state.groups.map(group => [group.id, group]));

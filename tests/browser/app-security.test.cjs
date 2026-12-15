@@ -26,7 +26,7 @@ function harness(audit = null) {
     let complete, now=Date.now();
     const pending=new Promise(resolve=>complete=resolve);
     const context={Node:Element,crypto:webcrypto,URLSearchParams,console,Date:class extends Date{static now(){return now;}},clearTimeout(){},clearInterval(){},setTimeout(){return 1;},setInterval(fn,delay){handlers.set(delay===10000?'inactivity':'countdown',fn);},
-        document:{hidden:false,hasFocus:()=>true,getElementById:id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},createElement:tag=>new Element(tag),createTextNode:x=>x,querySelectorAll:()=>[],addEventListener:(name,fn)=>handlers.set(name,fn)},
+        document:{hidden:false,hasFocus:()=>true,getElementById:id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),createTextNode:x=>x,querySelectorAll:()=>[],addEventListener:(name,fn)=>handlers.set(name,fn)},
         window:{ValvraNavigation:require('../../src/Valvra.Web/wwwroot/js/navigation.js'),ValvraI18n:{message:key=>key,locale:'sv-SE',ready:Promise.resolve(),setText:(element,text)=>element.textContent=text},addEventListener:(name,fn)=>handlers.set(name,fn)},
         navigator:{clipboard:{writeText:async value=>writes.push({clipboard:value})}},
         fetch:async(path,options)=>{
@@ -123,12 +123,17 @@ test('reader landing page prioritizes vault search and exposes an active resourc
     const content=h.elements.get('content');
     assert.equal(content.children[0].tag,'form');
     assert.equal(content.children[0].querySelector('input').type,'search');
-    assert.equal(content.querySelector('details').open,false);
+    const filterPanel=()=>content.querySelectorAll('div').find(x=>x.id==='resource-filters');
+    assert.equal(filterPanel().hidden,true);
     assert.equal(content.querySelectorAll('button').some(x=>x.attributes['aria-label']==='Behörigheter · Database'),false);
     h.ui.state.resourceSearch='Database';
     content.replaceChildren();
     h.ui.resourcesPage();
-    assert.equal(content.querySelector('details').open,true);
+    assert.equal(filterPanel().hidden,true);
+    const active=content.querySelectorAll('button').find(x=>x.className.includes('filter-chip'));
+    assert.equal(active.querySelector('span').textContent,'Namn · Database');
+    active.events.click();
+    assert.equal(h.ui.state.resourceSearch,'');
 });
 test('resource cards expose access administration only on manageable resources', () => {
     const h=harness(),cards=new Element();

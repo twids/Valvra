@@ -15,6 +15,8 @@ async function fixture(page,{manage=false}={}) {
     await page.route('**/api/resources',route=>route.fulfill({json:resources}));
     const calls=[]; page.on('request',request=>{if(request.url().includes('/api/')) calls.push({url:request.url(),method:request.method()});});
     await page.goto('/'); await page.getByRole('navigation',{name:'Huvudmeny'}).getByRole('link',{name:'Resursgrupper',exact:true}).click();
+    // The menu is available before the metadata requests that populate the tree.
+    await page.getByRole('searchbox', {name:'Sök resursgrupper'}).waitFor();
     return {root,calls};
 }
 async function openRoot(page) { await page.getByRole('link',{name:'Öppna grupp · IT och infrastruktur',exact:true}).click(); }
