@@ -159,10 +159,18 @@
     }
     let clearActive = () => {}, transitioning = false, activeSession = 0;
     function clear(reason = "close") { if (!transitioning) { clearActive(); if (reason !== "blur") { clearActive = () => {}; activeSession++; } } }
+    function canImport(state) {
+        if (!state.session.isAccessAdministrator) return false;
+        const writable = item => (item.permissions & 5) === 5;
+        const managed = group => group.canManage && writable(group);
+        if (state.resource) return writable(state.resource);
+        if (state.group) return managed(state.group);
+        return state.resources.some(writable) || state.groups.some(managed);
+    }
     function open(ctx, safeDraft = {}) {
         const {state, api, node, button, field, select, hint, table, dialog, notice, load, t} = ctx;
         if (!state.session.isAccessAdministrator) { notice(t("Import kräver behörighetsadministration."), true); return; }
-        if(!state.resources.some(x=>(x.permissions&5)===5)&&!state.groups.some(x=>x.canManage&&(x.permissions&5)===5)){
+        if (!canImport(state)) {
             const body=dialog(t("Importera lösenord"));hint(body,t("Välj först en destination där du har metadata- och ändringsrätt. Skapa en resurs eller be en resursägare tilldela åtkomst innan du väljer fil."));
             const link=node("a",t("Resurser"),"button");link.href="/resources";body.append(link);return;
         }
@@ -333,6 +341,15 @@
             } catch (error) { throw translateError(error instanceof TypeError ? new Error("Filen måste vara UTF-8-kodad.") : error); }
             return false;
         });
+        const target = mappingDraft.mode ? state.resources.find(x => x.id === mappingDraft.target) : state.resource;
+        const baseGroup = mappingDraft.mode ? state.groups.find(x => x.id === mappingDraft.base) : state.group;
+        if (target && mappingDraft.mode !== "tree") {
+            const parent = state.groups.find(x => x.id === target.groupId);
+            const path = parent ? groupLabel(parent) + " / " + target.name : target.name;
+            body.append(node("strong", t("Förvald resurs · {path}", {path})));
+        } else if (baseGroup && mappingDraft.mode !== "resource") {
+            body.append(node("strong", t("Förvald basgrupp · {path}", {path:groupLabel(baseGroup)})));
+        }
         hint(body,t("Destinationen måste tillåta metadata och ändringar. Kontrollera mappningen i förhandsgranskningen innan något sparas."));
         const sample=node("details");sample.append(node("summary",t("Visa ett ofarligt CSV-exempel")),node("pre","title,password,username\nExample account,EXAMPLE-ONLY,example-user"));body.append(sample);
         let readEpoch = 0;
@@ -341,7 +358,7 @@
         hint(body, t("UTF-8, högst 2 MiB och 1000 poster. CSV kan innehålla lösenord i klartext; hantera källfilen säkert."));
         hint(body, t("Obligatoriska kolumner: title och password. Valfria: username, notes, url, group, subgroup, resource. Kolumnerna kan mappas i nästa steg."));
     }
-    const exports = {parseCsv, suggest, mapRows, plan, execute, open, clear};
+    const exports = {parseCsv, suggest, mapRows, plan, execute, canImport, open, clear};
     if (typeof module !== "undefined") module.exports = exports;
     else window.ValvraImport = exports;
 })();

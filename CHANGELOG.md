@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.4.3 – 2026-12-19
+
+Download `Valvra-1.4.3-win-x64.zip` and verify it against `SHA256SUMS.txt`. From 1.4.0, 1.4.1 or 1.4.2, follow the [upgrade checklist](docs/OPERATIONS.md#update-to-143). Both database schemas stay unchanged. Upgrades from 1.3.0 still require the [AccessExclusions vault migration](docs/GLOBAL-ROLES-UPGRADE.md).
+
+### Workflows
+
+- Switching back from temporary read access restores the previous permission level, including custom grants. Converting an existing temporary grant to indefinite access requires an explicit choice.
+- **Load latest events** refreshes the audit log from the first page using the last applied filters. Paging and export use the displayed snapshot.
+- Saving an account or license under an active filter shows the new record by ID. The confirmation identifies its resource. Deletion explains recovery and distinguishes permanent removal of an empty resource or group.
+- Resource links return to the originating list, including **My accounts** and **License overview**. License search includes the visible group path.
+- Import checks the current destination before file selection. On narrow screens, resource actions and access details leave more room for copying or revealing a password.
+
+### Security
+
+- Setup now shows non-blocking [security warnings](docs/SETTINGS.md#security-warnings) for SQL Server certificate exceptions, stored runtime passwords and active certificate issues. Review outstanding warnings under **Administration → Certificates & security**.
+- Restoring password and license versions rechecks read and modify rights at the write. Extending an access grant revalidates the recipient.
+- Cross-origin browser requests to the API are blocked. [Audit export clients](docs/AUDIT.md#filter-by-resource-and-resource-group) must send the antiforgery cookie and header. API request bodies are limited to 2 MiB.
+- Setup checks the installation checkpoint and one-time code before activating settings. Review [PostgreSQL connection requirements](docs/DATABASES.md#connection-model) and audit roles before upgrading. No database schema changes are required.
+
 ## 1.4.2 – 2026-12-15
 
 Download `Valvra-1.4.2-win-x64.zip` and verify it against `SHA256SUMS.txt`. From 1.4.0 or 1.4.1, follow the [in-place upgrade checklist](docs/OPERATIONS.md#update-to-142). Both database schemas stay unchanged. Upgrades from 1.3.0 still require the [AccessExclusions vault migration](docs/GLOBAL-ROLES-UPGRADE.md).

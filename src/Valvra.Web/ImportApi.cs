@@ -1,5 +1,4 @@
 using System.Text;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Valvra.Core;
 using Valvra.Infrastructure.Authorization;
@@ -76,7 +75,7 @@ public static class ImportApi
                     }
                 }
                 return Results.Ok(new ImportBatchResult(results));
-            })).RequireAuthorization().WithMetadata(new RequestSizeLimitAttribute(2 * 1024 * 1024));
+            })).RequireAuthorization();
     }
     private static async Task<Guid?> ExistingDestinationAsync(VaultDbContext db, AccessService access, Actor actor,
         TargetKind kind, Guid parent, string name, CancellationToken ct)

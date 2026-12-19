@@ -111,7 +111,7 @@ test('the ready resource list stays interactive while the other loads and retrie
     await table.evaluate(node => {node.dataset.testStable='yes';});
     release();
     await page.getByRole('button',{name:'Retry'}).click();
-    await expect(page.getByRole('table',{name:'Password',exact:true})).toBeVisible();
+    await expect(page.getByRole('table',{name:'Accounts and passwords',exact:true})).toBeVisible();
     await expect(table).toHaveAttribute('data-test-stable','yes');
     expect([secrets,licenses]).toEqual([2,1]);
 });
@@ -197,7 +197,7 @@ test('Enter in directory test validates and tests without saving a draft', async
 
 test('password generation announces the change, identifies replacement and clears feedback on blur', async ({page}) => {
     await openResource(page);
-    await page.getByRole('button',{name:'+ Add password'}).click();
+    await page.getByRole('button',{name:'+ Add account'}).click();
     const modal = page.getByRole('dialog'), password = modal.getByLabel('Password (required)',{exact:true});
     await password.fill('test-only');
     await modal.getByRole('button',{name:'Replace with generated password'}).click();

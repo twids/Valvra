@@ -38,7 +38,8 @@ public sealed class AuditSnapshotTests{
   (await client.PostAsJsonAsync("/api/settings/roles",new GlobalRoleRequest("ad","user",SubjectKind.User,GlobalRole.AccessAdministrator|GlobalRole.SystemAdministrator,1))).EnsureSuccessStatusCode();Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync($"/api/audit/export?snapshotId={token}&action=Snapshot.Test")).StatusCode);
  }
  [Fact]public async Task SnapshotExportFailsClosedIfAuditAcknowledgementFails(){
-  await using var host=new TestWebHost();using var client=host.Client("user");using var first=await client.GetAsync("/api/audit");first.EnsureSuccessStatusCode();var token=first.Headers.GetValues("X-Valvra-Audit-Snapshot").Single();host.Transport.Fail=true;
+  await using var host=new TestWebHost();using var client=host.Client("user");await host.AddCsrfAsync(client);
+  using var first=await client.GetAsync("/api/audit");first.EnsureSuccessStatusCode();var token=first.Headers.GetValues("X-Valvra-Audit-Snapshot").Single();host.Transport.Fail=true;
   Assert.Equal(HttpStatusCode.ServiceUnavailable,(await client.GetAsync($"/api/audit/export?snapshotId={token}")).StatusCode);
  }
  [Fact]
@@ -46,6 +47,7 @@ public sealed class AuditSnapshotTests{
  {
      await using var host = new TestWebHost();
      using var client = host.Client("user");
+     await host.AddCsrfAsync(client);
      using var page = await client.GetAsync("/api/audit");
      page.EnsureSuccessStatusCode();
      var snapshot = page.Headers.GetValues("X-Valvra-Audit-Snapshot").Single();

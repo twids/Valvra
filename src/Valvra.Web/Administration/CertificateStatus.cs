@@ -11,7 +11,8 @@ public sealed record CertificateStatusView(string Purpose, string Thumbprint, bo
 
 public static class CertificateStatus
 {
-    public static IReadOnlyList<CertificateStatusView> Read(KeyProtectionOptions keys, AuditDatabaseOptions audit, IntegrityOptions integrity)
+    public static IReadOnlyList<CertificateStatusView> Read(KeyProtectionOptions keys, AuditDatabaseOptions audit, IntegrityOptions integrity,
+        bool activeOnly = false)
     {
         var result = new List<CertificateStatusView>();
         Add("Encryption", keys.ActiveThumbprint, keys.AllowedThumbprints);
@@ -22,6 +23,7 @@ public static class CertificateStatus
         {
             var current = Normalize(active);
             if (current.Length == 0) result.Add(new(purpose,"",true,"Unconfigured"));
+            if (activeOnly) retained = [];
             foreach (var thumbprint in retained.Append(active).Select(Normalize).Where(x=>x.Length>0).Distinct(StringComparer.Ordinal))
                 result.Add(Inspect(purpose,thumbprint,thumbprint==current));
         }

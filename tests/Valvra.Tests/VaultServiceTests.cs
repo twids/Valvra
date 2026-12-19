@@ -122,6 +122,55 @@ public sealed class VaultServiceTests
     }
 
     [Fact]
+    public async Task LicenseUpdateChecksAccessBeforeDisclosingResourceOrRevision()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var id = await f.Vault.SaveLicenseAsync(f.User, null, f.ResourceId, "Product", "", "", 1, null, new("key", ""), 0, "create", default);
+        var outsider = f.User with { SubjectId = "other", IsAccessAdministrator = false };
+        foreach (var target in new[] { Guid.NewGuid(), f.ResourceId })
+        {
+            await Assert.ThrowsAsync<AccessDeniedException>(() => f.Vault.SaveLicenseAsync(outsider, id,
+                target, "Edit", "", "", 1, null, null, 0, "denied", default, SecretChange.Preserve));
+        }
+        Assert.DoesNotContain(f.Transport.Events, x => x.Action == "License.Update");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RestoreRequiresReadAsWellAsModifyAfterTheWriteIntent(bool license)
+    {
+        await using var f = await Fixture.CreateAsync();
+        var id = license
+            ? await f.Vault.SaveLicenseAsync(f.User, null, f.ResourceId, "Product", "", "", 1, null, new("key", ""), 0, "create", default)
+            : await f.Vault.CreateSecretAsync(f.User, f.ResourceId, "Account", new("u", "p", ""), null, "create", default);
+        await f.Integrity.RunAsync(async () =>
+        {
+            (await f.Db.Grants.SingleAsync()).Permissions = VaultPermission.Metadata | VaultPermission.Modify;
+            f.Db.Grants.Add(new AccessGrant
+            {
+                TargetKind = TargetKind.Resource, TargetId = f.ResourceId, Provider = "ad",
+                SubjectKind = SubjectKind.User, SubjectId = f.User.SubjectId,
+                Permissions = VaultPermission.Metadata | VaultPermission.ReadSecret,
+                StartsAt = f.Clock.GetUtcNow(), ExpiresAt = f.Clock.GetUtcNow().AddMinutes(1)
+            });
+            await f.Integrity.SaveAsync(default);
+        }, default);
+        f.Transport.AfterSend = () =>
+        {
+            if (f.Transport.Events.Last().Phase == AuditPhase.Intent)
+                f.Clock.Advance(TimeSpan.FromMinutes(1));
+        };
+        await Assert.ThrowsAsync<AccessDeniedException>(() => license
+            ? f.Vault.RestoreLicenseVersionAsync(f.User, id, 1, 1, "restore", default)
+            : f.Vault.RestoreVersionAsync(f.User, id, 1, 1, "restore", default));
+        Assert.Equal(1, f.Cipher.Decryptions);
+        Assert.Equal(1, license ? await f.Db.LicenseVersions.CountAsync() : await f.Db.SecretVersions.CountAsync());
+        Assert.Contains(f.Transport.Events, x => x.CorrelationId == "restore" && x.Phase == AuditPhase.Failed);
+        Assert.DoesNotContain(f.Transport.Events, x => x.CorrelationId == "restore" && x.Phase == AuditPhase.Committed);
+    }
+
+    [Fact]
     public async Task TemporaryAccessIsRecheckedAfterSlowAuditWrite()
     {
         await using var fixture = await Fixture.CreateAsync();
@@ -141,6 +190,7 @@ public sealed class VaultServiceTests
         public VaultDbContext Db { get; private set; } = null!;
         public FakeClock Clock { get; } = new();
         public RecordingTransport Transport { get; } = new();
+        public FakeDirectory Directory { get; } = new();
         public SpyCipher Cipher { get; } = new();
         public MemoryCheckpointStore Checkpoints { get; } = new();
         public TestIntegritySigner IntegritySigner { get; } = new();
@@ -169,7 +219,7 @@ public sealed class VaultServiceTests
             await f.Integrity.SaveAsync(default);
             }, default);
             f.Audit = new(f.Db, f.Transport, f.Clock, f.AuditSigner, f.Integrity);
-            f.Vault = new(new VaultOperations(f.Db, new AccessService(f.Db, f.Clock), f.Audit, f.Cipher, f.Clock, new FakeDirectory(), f.Integrity), f.Integrity);
+            f.Vault = new(new VaultOperations(f.Db, new AccessService(f.Db, f.Clock), f.Audit, f.Cipher, f.Clock, f.Directory, f.Integrity), f.Integrity);
             return f;
         }
         public async ValueTask DisposeAsync() { await Db.DisposeAsync(); await Connection.DisposeAsync(); Cipher.Dispose(); IntegritySigner.Dispose(); AuditSigner.Dispose(); }
@@ -211,10 +261,12 @@ internal sealed class SpyCipher : ISecretCipher, IDisposable
 internal sealed class FakeDirectory : IDirectoryProvider
 {
     public bool IsEnabled { get; set; } = true;
+    public string? MissingSubjectId { get; set; }
     public bool ReportGlobalRoles { get; set; } = true;
     public IReadOnlyList<DirectorySubject>? SearchSubjects { get; set; }
     public string ProviderId => "ad";
     public Task<Actor> ResolveAsync(string id, CancellationToken ct) => Task.FromResult(new Actor("ad", id, id, new HashSet<string>(), IsEnabled, ReportGlobalRoles && id == "user", ReportGlobalRoles && id == "user"));
     public Task<IReadOnlyList<DirectorySubject>> SearchAsync(string query, SubjectKind kind, CancellationToken ct) => Task.FromResult<IReadOnlyList<DirectorySubject>>(SearchSubjects ?? [new("ad", query, query, kind)]);
-    public Task<DirectorySubject?> FindAsync(string id, SubjectKind kind, CancellationToken ct) => Task.FromResult<DirectorySubject?>(new("ad", id, id, kind));
+    public Task<DirectorySubject?> FindAsync(string id, SubjectKind kind, CancellationToken ct) =>
+        Task.FromResult<DirectorySubject?>(id == MissingSubjectId ? null : new("ad", id, id, kind));
 }

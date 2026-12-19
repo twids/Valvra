@@ -297,6 +297,22 @@ internal sealed class DatabaseFixture : IAsyncDisposable
         var options = new AuditDatabaseOptions { Provider = provider, WriterConnectionString = runtime, ReaderConnectionString = runtime };
         await SetupValidator.CheckPermissionsAsync(options, true, default);
         await SetupValidator.CheckPermissionsAsync(options, false, default);
+        if (!sql)
+        {
+            // A NOINHERIT login may still switch to another role. Neither audit
+            // connection may use a login with indirect write or ownership rights.
+            await ExecuteAsync(auditConnection, $"CREATE ROLE {writerRole}; ALTER ROLE {writerName} NOINHERIT; GRANT {writerRole} TO {writerName}");
+            foreach (var permission in new[] { "UPDATE (action) ON public.audit_events", "DELETE ON public.audit_events",
+                "TRUNCATE ON public.audit_events", "CREATE ON SCHEMA public" })
+            {
+                await ExecuteAsync(auditConnection, $"GRANT {permission} TO {writerRole}");
+                await Assert.ThrowsAsync<InvalidOperationException>(() => SetupValidator.CheckPermissionsAsync(options, true, default));
+                await Assert.ThrowsAsync<InvalidOperationException>(() => SetupValidator.CheckPermissionsAsync(options, false, default));
+                await ExecuteAsync(auditConnection, $"REVOKE {permission} FROM {writerRole}");
+            }
+            await ExecuteAsync(auditConnection, $"REVOKE {writerRole} FROM {writerName}; ALTER ROLE {writerName} INHERIT");
+            await SetupValidator.CheckPermissionsAsync(options, true, default);
+        }
         await using var db = Db();
         await db.Database.MigrateAsync(db.Database.GetMigrations().Single(id => id.EndsWith("_IntegrityAndLicenseHistory", StringComparison.Ordinal)));
         await vault.UpgradeAsync(apply: false);

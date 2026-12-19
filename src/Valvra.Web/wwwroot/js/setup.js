@@ -2,6 +2,7 @@
 (async () => {
     const $ = id => document.getElementById(id);
     const i18n = window.ValvraI18n;
+    const security = window.ValvraSecurityAdvisories;
     const t = (key, values) => i18n.message(key, values);
     await i18n.ready;
     const fields = {};
@@ -56,6 +57,38 @@
             if (input.disabled) input.value = "";
         }
     }
+    // Preview only the selected runtime options. No password, host or account
+    // value is copied into a warning or sent in a separate request.
+    const advisoryFields = [];
+    let testedAdvisories;
+    function advise(parent, prefix, key, code, selected) {
+        const box = node("div");
+        box.id = fields[key].id + "-advisory";
+        box.setAttribute("aria-live", "polite");
+        parent.append(box);
+        advisoryFields.push({prefix, key, code, selected, box});
+    }
+    function databaseAdvisories() {
+        const separate = fields.separateReader.checked;
+        const targets = {vault: "Vault", writer: separate ? "AuditWriter" : "Audit", reader: "AuditReader"};
+        const items = [];
+        for (const {prefix, key, code, selected, box} of advisoryFields) {
+            const active = (prefix !== "reader" || separate) && selected();
+            const item = {code, target: targets[prefix]};
+            if (active) items.push(item);
+            if (!security || active === box.hasChildNodes()) continue;
+            const input = fields[key];
+            const description = [$(input.id + "-help")?.id, active ? box.id : null].filter(Boolean).join(" ");
+            if (description) input.setAttribute("aria-describedby", description);
+            else input.removeAttribute("aria-describedby");
+            if (active) security.render(box, security.group([item]), node, {inline: true});
+            else box.replaceChildren();
+        }
+        return items;
+    }
+    function trustsServerCertificate(prefix) {
+        return value(prefix + "Provider") === "SqlServer" && fields[prefix + "TrustServerCertificate"].checked;
+    }
     function connection(parent, prefix, title, database, authentication = "Windows") {
         const card = node("fieldset", undefined, "connection-panel"); card.append(node("legend", title));
         select(card, prefix + "Provider", t("Databastyp"), [["SqlServer", "Microsoft SQL Server"], ["PostgreSql", "PostgreSQL"]], "SqlServer");
@@ -63,6 +96,7 @@
         field(card, prefix + "Database", t("Databasnamn"), database);
         field(card, prefix + "Port", t("PostgreSQL-port"), "5432", "number");
         select(card, prefix + "Authentication", t("Autentisering"), [["Windows", t("Aktuellt tjänstekonto (Integrated Security)")], ["Password", t("Databaskonto och lösenord")]], authentication);
+        advise(card, prefix, prefix + "Authentication", "StoredDatabasePassword", () => value(prefix + "Authentication") === "Password");
         if (prefix !== "reader") card.append(node("p", t("Integrated Security använder Windows-kontot som kör Valvra (IIS-apppoolens tjänstekonto), inte personen som använder installationsguiden. Inget kontolösenord behöver anges."), "hint"));
         field(card, prefix + "Username", t("Databasanvändare (vid lösenord eller PostgreSQL-roll)"));
         field(card, prefix + "Password", t("Databaslösenord"), "", "password");
@@ -70,8 +104,9 @@
         const timeout = field(advanced, prefix + "ConnectTimeoutSeconds", t("Anslutningstimeout (sekunder)"), "10", "number", t("1–120 sekunder. Gäller anslutningen, inte tiden för databasfrågor."));
         timeout.min = "1"; timeout.max = "120"; timeout.required = true;
         const sqlOptions = node("div"); advanced.append(sqlOptions);
-        field(sqlOptions, prefix + "TrustServerCertificate", "Trust server certificate", "", "checkbox", t("Anslutningen krypteras, men servercertifikatets giltighet och namn kontrolleras inte. Använd endast för en server du litar på. Avmarkerat som standard."));
         field(sqlOptions, prefix + "MultiSubnetFailover", "MultiSubnetFailover", "", "checkbox", t("För SQL Server Always On eller failover-kluster via TCP. Avmarkerat som standard."));
+        field(sqlOptions, prefix + "TrustServerCertificate", "Trust server certificate", "", "checkbox", t("Låt rutan vara avmarkerad för att kontrollera certifikatets giltighet, utfärdare och servernamn."));
+        advise(card, prefix, prefix + "TrustServerCertificate", "TrustServerCertificate", () => trustsServerCertificate(prefix));
         const update = () => {
             const postgres = fields[prefix + "Provider"].value === "PostgreSql";
             sqlOptions.hidden = postgres;
@@ -92,7 +127,7 @@
     }
     function value(key) { return fields[key].value.trim(); }
     function database(prefix) { return { provider: value(prefix + "Provider"), server: value(prefix + "Server"), database: value(prefix + "Database"), port: Number(value(prefix + "Port")),
-        trustServerCertificate: value(prefix + "Provider") === "SqlServer" && fields[prefix + "TrustServerCertificate"].checked,
+        trustServerCertificate: trustsServerCertificate(prefix),
         multiSubnetFailover: value(prefix + "Provider") === "SqlServer" && fields[prefix + "MultiSubnetFailover"].checked,
         connectTimeoutSeconds: Number(value(prefix + "ConnectTimeoutSeconds")),
         authentication: value(prefix + "Authentication"), username: fields[prefix + "Username"].disabled ? "" : value(prefix + "Username"), password: fields[prefix + "Password"].disabled ? "" : fields[prefix + "Password"].value }; }
@@ -111,7 +146,13 @@
             ldapTests: { profiles: value("testServer") ? [{ id: "default", name: value("testName") || "AD", server: value("testServer"), port: 636, domain: value("testDomain"), timeoutSeconds: 5 }] : [] },
             provisionSchemas: provision, vaultProvisioning: provision ? cloneProvision(vault, "vaultAdmin") : null, auditProvisioning: provision ? cloneProvision(writer, "auditAdmin") : null };
     }
-    function notice(text, error = false) { const target = $(error ? "setup-error" : "setup-notice"); $(error ? "setup-notice" : "setup-error").hidden = true; target.hidden = false; i18n.setText(target, text); }
+    function notice(text, error = false, withWarnings = false) {
+        const target = $(error ? "setup-error" : "setup-notice");
+        $(error ? "setup-notice" : "setup-error").hidden = true;
+        target.classList.toggle("with-warnings", withWarnings);
+        target.hidden = false;
+        i18n.setText(target, text);
+    }
     async function post(path, body = request()) {
         const response = await fetch("/api/setup/" + path, { method: "POST", mode: "same-origin", redirect: "error", credentials: "same-origin", cache: "no-store", headers: { "Content-Type": "application/json", "X-CSRF-TOKEN": csrf, "X-SETUP-TOKEN": value("code"), "X-Valvra-Language": i18n.language }, body: JSON.stringify(body) });
         const result = await response.json();
@@ -163,6 +204,8 @@
     const readerFields = node("div"); connection(readerFields, "reader", t("Audit – läskoppling (endast SELECT)"), "ValvraAudit", "Windows");
     const readerIdentity = node("div", undefined, "connection-panel"); readerIdentity.append(node("h3", t("Separat Windows-konto för auditläsning")), node("p", t("Endast vid separat läskonto: ange Windows-inloggning nedan eller välj ett databaskonto i läskopplingen."), "hint"));
     field(readerIdentity, "readerWindowsDomain", t("Windows-domän")); field(readerIdentity, "readerWindowsUser", t("Läskontots användarnamn")); field(readerIdentity, "readerWindowsPassword", t("Läskontots lösenord"), "", "password", t("Används endast för läskopplingen och sparas i DPAPI-skyddad konfiguration. Vid databasinloggning behövs inte dessa fält.")); readerFields.append(readerIdentity); databases.append(readerFields);
+    advise(readerIdentity, "reader", "readerWindowsPassword", "StoredWindowsPassword",
+        () => value("readerAuthentication") === "Windows" && !!value("readerWindowsUser") && !!fields.readerWindowsPassword.value);
     const updateReader = () => {
         readerFields.hidden = !separateReader.checked;
         readerFields.querySelectorAll("input,select").forEach(input => input.disabled = !separateReader.checked);
@@ -171,7 +214,12 @@
             fields.readerPort.disabled = fields.readerProvider.value !== "PostgreSql";
             for (const suffix of ["TrustServerCertificate", "MultiSubnetFailover"]) fields["reader" + suffix].disabled = fields.readerProvider.value !== "SqlServer";
         } else readerFields.querySelectorAll('input[type="password"]').forEach(input => input.value = "");
+        readerIdentity.hidden = !separateReader.checked || fields.readerAuthentication.value !== "Windows";
+        readerIdentity.querySelectorAll("input").forEach(input => input.disabled = readerIdentity.hidden);
+        if (readerIdentity.hidden) fields.readerWindowsPassword.value = "";
     };
+    fields.readerAuthentication.addEventListener("change", updateReader);
+    fields.readerProvider.addEventListener("change", updateReader);
     separateReader.addEventListener("change", updateReader); updateReader();
     const provisioning = node("div", undefined, "connection-panel"); provisioning.append(node("h3", t("Databasscheman"))); const provision = field(provisioning, "provision", t("Installera / uppdatera scheman med tillfälliga installationskonton"), "", "checkbox");
     const adminFields = node("div"); [ ["vaultAdmin", t("Valvets installationskonto")], ["auditAdmin", t("Auditdatabasens installationskonto")] ].forEach(([prefix, title]) => {
@@ -181,22 +229,32 @@
         const update = () => updateCredentials(account, prefix, fields[databasePrefix + "Provider"].value === "PostgreSql");
         fields[prefix + "Authentication"].addEventListener("change", update);
         fields[databasePrefix + "Provider"].addEventListener("change", update); update();
-    }); adminFields.hidden = true; provision.addEventListener("change", () => adminFields.hidden = !provision.checked); provisioning.append(adminFields, node("p", t("Installationskontona sparas inte. Databaserna måste redan finnas. Ge runtime-kontona rätt roller enligt databasguiden ovan; schemainstallation lägger inte automatiskt till konton i rollerna."), "hint")); databases.append(provisioning);
+    });
+    const provisioningWarning = node("p", t("Undantaget för SQL-serverns certifikat gäller även det tillfälliga installationskontot för samma databas."), "security-remaining");
+    const updateProvisioning = () => {
+        adminFields.hidden = !provision.checked;
+        provisioningWarning.hidden = !provision.checked || !["vault", "writer"].some(trustsServerCertificate);
+        if (!provision.checked) fields.vaultAdminPassword.value = fields.auditAdminPassword.value = "";
+    };
+    databases.addEventListener("change", updateProvisioning);
+    updateProvisioning();
+    provisioning.append(provisioningWarning, adminFields, node("p", t("Installationskontona sparas inte. Databaserna måste redan finnas. Ge runtime-kontona rätt roller enligt databasguiden ovan; schemainstallation lägger inte automatiskt till konton i rollerna."), "hint")); databases.append(provisioning);
     const testDatabases = node("button", t("Testa databaser"), "button"); testDatabases.type = "button";
     const databaseResults = node("div"); databaseResults.id = "setup-database-results"; databaseResults.setAttribute("role", "region"); databaseResults.setAttribute("aria-label", t("Testresultat")); databaseResults.setAttribute("aria-live", "polite");
     databases.append(testDatabases, node("p", t("Testar anslutning och autentisering med valda konton. Scheman och rättigheter kontrolleras i sista steget."), "hint"), databaseResults);
     let databaseRevision = 0;
-    const resetDatabaseResults = () => { databaseRevision++; databaseResults.replaceChildren(); };
+    const resetDatabaseResults = () => { databaseRevision++; databaseResults.replaceChildren(); databaseAdvisories(); };
     databases.addEventListener("input", resetDatabaseResults); databases.addEventListener("change", resetDatabaseResults);
     fields.code.addEventListener("input", resetDatabaseResults);
     testDatabases.addEventListener("click", async () => {
         if (reportFirstInvalid([fields.code, ...databases.querySelectorAll("input,select")])) return;
         const revision = databaseRevision;
-        const {vault, auditWriter, auditReader, useSeparateAuditReader, auditReaderWindowsCredentials, provisionSchemas, vaultProvisioning, auditProvisioning} = request();
         testDatabases.disabled = true; databaseResults.setAttribute("aria-busy", "true");
         databaseResults.replaceChildren(node("p", t("Testar databasanslutningar…")));
         try {
             await saveDraft();
+            if (revision !== databaseRevision) return;
+            const {vault, auditWriter, auditReader, useSeparateAuditReader, auditReaderWindowsCredentials, provisionSchemas, vaultProvisioning, auditProvisioning} = request();
             const result = await post("test-databases", {vault, auditWriter, auditReader, useSeparateAuditReader, auditReaderWindowsCredentials, provisionSchemas, vaultProvisioning, auditProvisioning});
             if (revision === databaseRevision) renderChecks(result.checks, databaseResults);
         } catch (error) {
@@ -235,19 +293,59 @@
     field(oldCertificates, "oldAuditThumbprints", t("Äldre publika auditcertifikat (valfritt)"), "", "text", t("Behåll tumavtryck för verifiering av äldre audit efter rotation."));
     field(oldCertificates, "oldIntegrityThumbprints", t("Äldre publika integritetscertifikat (valfritt)"), "", "text", t("Behåll föregående certifikat vid rotation och för verifiering av backupens kontrollpunkt."));
     const checks = section(t("Kontrollera installationen"), t("Testerna ansluter med de valda runtime-identiteterna och skriver en signerad installationshändelse i auditdatabasen."));
+    const warnings = node("div"); warnings.id = "setup-security-advisories";
+    checks.append(warnings);
     guidance(checks, "Godkända kontroller här verifierar inte IIS Extended Protection eller att backup går att återställa. Följ installationskontrollerna och förbered återställning innan produktionsbruk.", [
         ["Installationskontroller i din miljö", "docs/VERIFICATION.md#installation-checks-in-your-own-environment"],
         ["Backup och återställning", "docs/OPERATIONS.md#what-must-be-backed-up"]
     ]);
+    if (security) checks.querySelector(".setup-guidance").append(security.manualChecks(node));
     const results = node("div"); results.setAttribute("role", "region"); results.setAttribute("aria-label", t("Testresultat")); const actions = node("div", undefined, "actions"); const validate = node("button", t("Testa anslutningar och rättigheter"), "button"); validate.type = "button";
     const finish = node("button", t("Spara och slutför installationen"), "button primary"); finish.type = "button"; finish.disabled = true; actions.append(validate, finish); checks.append(actions, results);
     const review = node("div", undefined, "setup-review"); checks.insertBefore(review, actions);
+    const remaining = node("div", undefined, "security-summary");
+    const showWarnings = node("button", t("Visa varningar"), "button");
+    showWarnings.type = "button";
+    showWarnings.addEventListener("click", () => warnings.querySelector("h3").focus());
+    remaining.hidden = true;
+    checks.insertBefore(remaining, actions);
     function goTo(index) { step = index; $("setup-error").hidden = $("setup-notice").hidden = true; show(true); }
     function editButton(index) {
         const button = node("button", t("Ändra {section}", {section: sections[index].querySelector("h2").textContent}), "button");
         button.type = "button"; button.addEventListener("click", () => goTo(index)); return button;
     }
+    function editAdvisory(code, target, label) {
+        const prefix = {Vault: "vault", Audit: "writer", AuditWriter: "writer", AuditReader: "reader"}[target];
+        const key = prefix ? advisoryFields.find(item => item.prefix === prefix && item.code === code)?.key
+            : {Encryption: "encryptionThumbprint", AuditSigning: "auditThumbprint", Integrity: "integrityThumbprint"}[target];
+        const button = node("button", t("Ändra {section}", {section: label}), "button");
+        button.type = "button";
+        button.addEventListener("click", () => {
+            goTo(prefix ? 1 : 3);
+            const input = fields[key];
+            if (!input) return;
+            const details = input.closest("details");
+            if (details) details.open = true;
+            input.focus();
+        });
+        return button;
+    }
+    function renderAdvisories() {
+        const groups = security?.group(testedAdvisories ?? databaseAdvisories());
+        warnings.replaceChildren();
+        remaining.hidden = groups?.size === 0;
+        if (remaining.hidden) return;
+        const count = groups ? t("Säkerhetsvarningar ({count})", {count: groups.size}) : t("Säkerhetsgranskningen är ofullständig");
+        const title = node("h3", count);
+        title.tabIndex = -1;
+        const list = node("div");
+        warnings.append(title, node("p", t("Varningarna är rådgivande. Du kan spara när de obligatoriska kontrollerna är godkända."), "hint"), list);
+        if (security) security.render(list, groups, node, {edit: editAdvisory});
+        else list.append(node("p", t("Alla varningar kunde inte visas. Läs in sidan igen och kontrollera att klient och server har samma version."), "security-advisory"));
+        remaining.replaceChildren(node("strong", count), showWarnings);
+    }
     function renderReview() {
+        renderAdvisories();
         review.replaceChildren(node("h3", t("Granska dina uppgifter")), node("p", t("Uppgifterna nedan är inte verifierade förrän serverkontrollerna har passerat. Lösenord och installationskod visas inte."), "hint"));
         const authenticationSummary = prefix => value(prefix + "Authentication") !== "Windows" ? value(prefix + "Username")
             : prefix === "reader" && value("readerWindowsUser") ? [value("readerWindowsDomain"), value("readerWindowsUser")].filter(Boolean).join("\\")
@@ -299,17 +397,30 @@
     }
     validate.addEventListener("click", async () => {
         if (reportFirstInvalid(Object.values(fields))) return;
-        const testedRevision = revision; passed = false;
+        const testedRevision = revision; passed = false; testedAdvisories = undefined; renderAdvisories();
         validate.disabled = finish.disabled = true; results.setAttribute("aria-busy", "true"); notice(fields.provision.checked ? t("Förbereder scheman och testar säkerhetsinställningar…") : t("Testar anslutningar och säkerhetsinställningar…"));
-        try { const body = request(); await saveDraft(); const result = await post("validate", body); if (testedRevision !== revision) return; renderChecks(result.checks);
-            passed = result.passed; finish.disabled = !passed; if (passed) { fields.provision.checked = false; adminFields.hidden = true; fields.vaultAdminPassword.value = fields.auditAdminPassword.value = ""; } notice(passed ? t("Alla kontroller passerade. Spara konfigurationen för att slutföra.") : t("Åtgärda de markerade kontrollerna och försök igen."), !passed);
+        try {
+            await saveDraft();
+            if (testedRevision !== revision) return;
+            const result = await post("validate");
+            if (testedRevision !== revision) return;
+            renderChecks(result.checks);
+            passed = result.passed; finish.disabled = !passed;
+            // An older server may omit the report. Keep local findings and flag the incomplete review.
+            testedAdvisories = Array.isArray(result.advisories) ? result.advisories : [...databaseAdvisories(), null];
+            if (passed) { provision.checked = false; updateProvisioning(); }
             renderReview();
+            if (!passed) notice(t("Åtgärda de markerade kontrollerna och försök igen."), true);
+            else if (!remaining.hidden) notice(t("De obligatoriska kontrollerna är godkända. Du kan slutföra installationen med kvarstående säkerhetsvarningar."), false, true);
+            else notice(t("Alla kontroller passerade. Spara konfigurationen för att slutföra."));
         } catch (error) { if (testedRevision === revision) { if (error.checks) renderChecks(error.checks); notice(error.message, true); } } finally { validate.disabled = false; results.setAttribute("aria-busy", "false"); }
     });
     finish.addEventListener("click", async () => {
         if (!passed) return; finish.disabled = validate.disabled = true;
         try { await post("finish"); clearCredentials();
-            $("steps").replaceChildren(); $("setup-form").replaceChildren(); const complete = node("div", undefined, "setup-complete"); const heading = node("h2", t("Installationen är sparad")); heading.tabIndex = -1; complete.append(heading, node("p", t("Starta om Valvras IIS-applikationspool. Öppna sedan webbplatsen igen för att använda valvet."))); const link = node("a", t("Öppna Valvra"), "button primary"); link.href = "/"; complete.append(link); $("setup-form").append(complete); heading.focus(); notice(t("Engångskoden har förbrukats. Konfigurationen är krypterad på servern."));
+            $("steps").replaceChildren(); $("setup-form").replaceChildren(); const complete = node("div", undefined, "setup-complete"); const heading = node("h2", t("Installationen är sparad")); heading.tabIndex = -1; complete.append(heading, node("p", t("Starta om Valvras IIS-applikationspool. Öppna sedan webbplatsen igen för att använda valvet.")));
+            if (!remaining.hidden) complete.append(node("p", t("Efter omstart kan du följa upp varningarna under Administration → Certifikat och säkerhet."), "security-remaining"));
+            const link = node("a", t("Öppna Valvra"), "button primary"); link.href = "/"; complete.append(link); $("setup-form").append(complete); heading.focus(); notice(t("Engångskoden har förbrukats. Konfigurationen är krypterad på servern."));
         } catch (error) {
             if (error.checks) { renderChecks(error.checks); passed = false; }
             notice(error.message, true); finish.disabled = !passed; validate.disabled = false;
@@ -322,7 +433,7 @@
     $("previous").addEventListener("click", () => { step = Math.max(0, step - 1); show(true); });
     $("setup-form").addEventListener("invalid", event => { event.target.setAttribute("aria-invalid", "true"); notice(t("Kontrollera fältet ”{field}”. {reason}", {field: event.target.labels[0].textContent, reason: i18n.validation(event.target)}), true); }, true);
     $("setup-form").addEventListener("submit", event => event.preventDefault());
-    const invalidate = () => { revision++; passed = false; finish.disabled = true; results.replaceChildren(); $("setup-notice").hidden = true; };
+    const invalidate = () => { revision++; passed = false; testedAdvisories = undefined; finish.disabled = true; results.replaceChildren(); $("setup-notice").hidden = true; };
     $("setup-form").addEventListener("input", invalidate); $("setup-form").addEventListener("change", invalidate);
     const draftActions = node("div", undefined, "actions");
     const save = node("button", t("Spara utkast"), "button"); save.type = "button";
@@ -384,6 +495,7 @@
         // Recompute dependent visibility before restoring credential values.
         Object.values(fields).forEach(input => input.dispatchEvent(new Event("change", {bubbles: true})));
         apply(); Object.values(fields).forEach(input => { if (input.type === "password" && input !== fields.code) input.value = ""; });
+        databaseAdvisories();
         invalidate(); step = Math.max(0, Math.min(4, result.draft.step)); show(true);
         draftBaseline = draft();
         notice(t("Utkastet är inläst. Kör kontrollerna igen innan installationen slutförs."));

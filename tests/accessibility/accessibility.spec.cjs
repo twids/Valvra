@@ -140,7 +140,7 @@ test('resource tables and password/license dialogs satisfy automated WCAG rules'
     await audit(page);
     const actions = [
         'Visa · Administratörskonto', 'Visa nyckel · Exempellicens',
-        '+ Lägg till lösenord', '+ Lägg till licens',
+        '+ Lägg till konto', '+ Lägg till licens',
         'Historik · Administratörskonto', 'Historik · Exempellicens',
         'Tilldelningar · Exempellicens', 'Papperskorg', 'Behörigheter'
     ];
@@ -255,7 +255,7 @@ test('installation guide: labels, help, validation, step focus and completion', 
     await page.route('**/api/setup/validate', route => {
         setupRequest = route.request().postDataJSON();
         if (validationFails) return route.fulfill({json: {passed: false, checks: [failedCheck]}});
-        return route.fulfill({json: {passed: true, checks: [{name: 'Syntetisk kontroll', passed: true, message: 'Endast webbläsartest.'}]}});
+        return route.fulfill({json: {passed: true, advisories: [], checks: [{name: 'Syntetisk kontroll', passed: true, message: 'Endast webbläsartest.'}]}});
     });
     await page.route('**/api/setup/finish', route => finishFails
         ? route.fulfill({status: 400, json: {error: 'Installationskontrollerna måste passera innan konfigurationen sparas.', checks: [failedCheck]}})
@@ -553,12 +553,50 @@ test('installation guide: separate reader is optional and clears its password wh
     await expect(page.locator('#setup-readerPort')).toBeVisible();
     await expect(page.locator('#setup-readerPort')).toBeEnabled();
     await page.locator('#setup-readerWindowsPassword').fill('synthetic-not-a-real-password');
+    await page.locator('#setup-readerAuthentication').selectOption('Password');
+    await expect(page.locator('#setup-readerWindowsPassword')).toBeHidden();
+    await expect(page.locator('#setup-readerWindowsPassword')).toBeDisabled();
+    await expect(page.locator('#setup-readerWindowsPassword')).toHaveValue('');
+    await page.locator('#setup-readerAuthentication').selectOption('Windows');
+    await page.locator('#setup-readerWindowsPassword').fill('synthetic-not-a-real-password');
     await audit(page);
     await choice.uncheck();
     await expect(page.locator('#setup-readerServer')).toBeDisabled();
     await expect(page.locator('#setup-readerWindowsPassword')).toHaveValue('');
     await expect(page.locator('#setup-readerWindowsPassword')).toBeHidden();
     await audit(page);
+});
+
+test('installation guide: turning off provisioning discards passwords and cancels a pending connection test', async ({page}) => {
+    await page.route('**/api/setup/status', route => route.fulfill({json: {canConfigure: true, csrfToken: 'synthetic'}}));
+    let onSave, release;
+    const saved = new Promise(resolve => { onSave = resolve; });
+    const resume = new Promise(resolve => { release = resolve; });
+    let tested = false;
+    await page.route('**/api/setup/draft', async route => {
+        onSave();
+        await resume;
+        await route.fulfill({json: {saved: true}});
+    });
+    await page.route('**/api/setup/test-databases', route => {
+        tested = true;
+        return route.fulfill({json: {passed: true, checks: []}});
+    });
+    await page.goto('/setup');
+    await page.locator('#setup-code').fill('synthetic');
+    await page.getByRole('button', {name: 'Nästa →', exact: true}).click();
+    for (const prefix of ['vault', 'writer']) await page.locator('#setup-' + prefix + 'Server').fill('db.example.test');
+    await page.locator('#setup-provision').check();
+    for (const prefix of ['vaultAdmin', 'auditAdmin']) await page.locator('#setup-' + prefix + 'Password').fill('synthetic');
+    const testButton = page.getByRole('button', {name: 'Testa databaser', exact: true});
+    await testButton.click();
+    await saved;
+    await page.locator('#setup-provision').uncheck();
+    release();
+    await expect(testButton).toBeEnabled();
+    expect(tested).toBe(false);
+    await page.locator('#setup-provision').check();
+    for (const prefix of ['vaultAdmin', 'auditAdmin']) await expect(page.locator('#setup-' + prefix + 'Password')).toHaveValue('');
 });
 
 test('synthetic demo uses the same accessible navigation, tables and named reveal dialogs', async ({page}) => {

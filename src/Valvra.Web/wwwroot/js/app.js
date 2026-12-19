@@ -6,7 +6,7 @@
     const t = (key, values) => i18n.message(key, values);
     const friendlyAccount=(name,sam)=>[name,sam].filter(value=>typeof value==="string"&&value.trim()&&!/S-\d-(?:\d+-)*\d+/i.test(value)).filter((value,index,all)=>all.indexOf(value)===index).join(" · ")||t("Okänt eller borttaget konto");
     const state = { session: null, groups: [], resources: [], profiles: [], view: "vault", resource: null, group: null,
-        vaultQuery: "", accountOverview: false, accountQuery: "", accountOffset: 0, selectedHit: null, resourceFiltersOpen: null,
+        vaultQuery: "", accountOverview: false, accountQuery: "", accountOffset: 0, resourceOrigin: null, selectedHit: null, resourceFiltersOpen: null,
         resourceSearch: "", resourceGroup: "", resourceIncludeSubgroups: true, groupDirectorySearch: "", groupSearch: "", groupIncludeSubgroups: true, resourceLayout:"cards", resourceSort:"name", collapsedGroups:new Set(), contentFilters:{}, licenseFilters:{}, auditFilters: {} };
     let renderEpoch = 0;
     let starting = false;
@@ -43,10 +43,10 @@
         control.append(icon(symbol), node("span", label));
         return control;
     }
-    function routeLink(text, route, style = "") {
-        const link = node("a", text, "button " + style); link.href = navigation.url(route); bindRouteLink(link); return link;
+    function routeLink(text, route, style = "", options) {
+        const link = node("a", text, "button " + style); link.href = navigation.url(route); bindRouteLink(link, options); return link;
     }
-    function bindRouteLink(link) {
+    function bindRouteLink(link, options) {
         link.addEventListener("click", event => {
             if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
@@ -55,13 +55,13 @@
                 safely(start);
                 return;
             }
-            safely(() => navigate(link.getAttribute("href")));
+            safely(() => navigate(link.getAttribute("href"), options));
         });
     }
     // Filter snapshots stay in this page's memory. Browser history stores an opaque key only.
     function rememberView() {
         if (!historyKey) return;
-        viewSnapshots.set(historyKey, { vaultQuery: state.vaultQuery, accountOverview: state.accountOverview, accountQuery: state.accountQuery, accountOffset: state.accountOffset, selectedHit: state.selectedHit,
+        viewSnapshots.set(historyKey, { vaultQuery: state.vaultQuery, accountOverview: state.accountOverview, accountQuery: state.accountQuery, accountOffset: state.accountOffset, resourceOrigin: state.resourceOrigin, selectedHit: state.selectedHit,
             resourceSearch: state.resourceSearch, resourceGroup: state.resourceGroup, resourceFiltersOpen: state.resourceFiltersOpen,
             resourceIncludeSubgroups: state.resourceIncludeSubgroups, resourceLayout:state.resourceLayout, resourceSort:state.resourceSort, groupSearch: state.groupSearch, groupDirectorySearch: state.groupDirectorySearch,
             groupIncludeSubgroups: state.groupIncludeSubgroups, licenseFilters:{...state.licenseFilters}, auditFilters: { ...state.auditFilters } });
@@ -81,11 +81,16 @@
             || !!state.group && !!state.resource && !groupIds(state.group.id, true).has(state.resource.groupId);
         if (previousGroup !== state.group?.id) { state.groupSearch = ""; state.groupIncludeSubgroups = true; }
     }
-    async function navigate(path, { traversal = false, initial = false, selectedHit = null } = {}) {
+    async function navigate(path, { traversal = false, initial = false, selectedHit = null, accountOverview = false } = {}) {
         closeActionMenu?.();
         clearNotice();
         const route = navigation.parse(path);
-        rememberView(); closeDialog(); resolveRoute(route);
+        rememberView();
+        const origin = state.view === "licenses" ? "licenses" : state.view === "vault" && !state.resource && state.accountOverview ? "accounts" : null;
+        closeDialog();
+        resolveRoute(route);
+        state.resourceOrigin = state.resource && !traversal && !initial ? origin : null;
+        state.accountOverview = accountOverview;
         state.selectedHit = selectedHit;
         const canonical = route ? navigation.url(route) : path;
         if (traversal) {
@@ -309,6 +314,7 @@
         closeActionMenu?.();
         const epoch = ++renderEpoch;
         $("page-actions").replaceChildren();
+        $("refresh").hidden = state.view === "audit" && !routeUnavailable;
         $("content").removeAttribute("aria-busy");
         $("content").replaceChildren(); i18n.setText($("breadcrumb"), { vault: t("Resurser"), groups: t("Resursgrupper"), licenses: t("Licensöversikt"), audit: t("Auditlogg"), settings: t("Administration") }[state.view]);
         document.querySelectorAll("[data-view]").forEach(x => { const current = x.dataset.view === state.view; x.classList.toggle("active", current); if (current) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
@@ -330,7 +336,7 @@
             else if (state.view === "settings") await window.ValvraSettings.render({
                 state, api, node, button, field, select, directoryPicker, friendlyAccount, groupPath, panel, table,
                 hint, heading, dialog, notice, t, render, refreshSession, routeLink,
-                openImport: () => window.ValvraImport.open({state, api, node, button, field, select, hint, table, dialog, notice, load, t}),
+                openImport,
                 isCurrent: () => epoch === renderEpoch
             });
             else await auditPage();
@@ -346,10 +352,26 @@
             if (epoch === renderEpoch) $("content").removeAttribute("aria-busy");
         }
     }
+    async function openImport() {
+        let context = state;
+        if (state.resource || state.group) {
+            // Validate the active destination again before opening a file picker.
+            const epoch = renderEpoch, instance = dialogInstance;
+            const [groups, resources] = await Promise.all([api("/groups"), api("/resources")]);
+            if (epoch !== renderEpoch || instance !== dialogInstance || document.hidden || !document.hasFocus()) return;
+            const resource = resources.find(item => item.id === state.resource?.id);
+            const group = groups.find(item => item.id === state.group?.id);
+            context = {...state, groups, resources, resource, group};
+            if ((state.resource ? !resource : !group) || !window.ValvraImport.canImport(context)) {
+                notice(t("Destinationen är inte längre tillgänglig för import. Uppdatera vyn och kontrollera behörigheterna."), true);
+                return;
+            }
+        }
+        window.ValvraImport.open({state:context, api, node, button, field, select, hint, table, dialog, notice, load, t});
+    }
     function appendImportAction() {
-        if (!state.session.isAccessAdministrator) return;
-        if (state.resources.some(x => (x.permissions & 5) === 5) || state.groups.some(x => x.canManage && (x.permissions & 5) === 5))
-            $("page-actions").append(actionButton("upload", t("Importera lösenord"), () => window.ValvraImport.open({state, api, node, button, field, select, hint, table, dialog, notice, load, t})));
+        if (window.ValvraImport?.canImport(state))
+            $("page-actions").append(actionButton("upload", t("Importera lösenord"), openImport));
     }
     function overviewSwitch() {
         const group = node("div", undefined, "overview-switch");
@@ -414,15 +436,19 @@
         return input;
     }
     function resourcesPage() {
-        heading(t("Dina resurser"), t("Lösenord och licenser samlade kring resurserna de tillhör."), state.groups.some(x => x.canManage) ? [button(t("+ Ny resurs"), createResource, "primary")] : []);
-        appendImportAction();
         const content = $("content");
         const canBrowseAccounts = state.resources.some(resource => resource.permissions & 1);
         const canSearchContent = canBrowseAccounts || state.session.isLicenseAdministrator;
         if (canBrowseAccounts && state.accountOverview) {
+            heading(t("Mina konton"), t("Här ser du sparade konton som du har åtkomst till. Öppna en resurs för att lägga till ett konto."));
             accountsOverview(content);
             return;
         }
+        const actions = [];
+        if (state.groups.some(group => group.canManage)) actions.push(button(t("+ Ny resurs"), createResource, "primary"));
+        else if (state.session.isAccessAdministrator && !state.groups.length) actions.push(button(t("+ Ny grupp"), createGroup, "primary"));
+        heading(t("Dina resurser"), t("Lösenord och licenser samlade kring resurserna de tillhör."), actions);
+        appendImportAction();
         if (canSearchContent) {
             const vault = searchForm(content, {
                 label: t("Sök i valvet"), description: t("Kontotitel, produktnamn eller resursnamn"),
@@ -621,7 +647,6 @@
             const resources = scopedResources("", true, query);
             const groupsById = new Map(state.groups.map(group => [group.id,group]));
             const resourcesById = new Map(state.resources.map(resource => [resource.id,resource]));
-            const resourcePath = resource => groupPath(resource.groupId,groupsById).map(group => group.name).concat(resource.name).join(" / ");
             const size = 50;
             function pageControls(parent, offset, length, more, turn, focus, label) {
                 const range = node("p", t("Träffar {first}–{last}.", {first:offset + 1, last:offset + length}), "hint");
@@ -644,7 +669,7 @@
                     const page = resources.slice(offset, offset + size);
                     for (const resource of page) {
                         const row = node("li");
-                        row.append(routeLink(resourcePath(resource), {view:"vault",resourceId:resource.id}, "group-open"));
+                        row.append(routeLink(resourcePath(resource, groupsById), {view:"vault",resourceId:resource.id}, "group-open"));
                         links.append(row);
                     }
                     list.append(links);
@@ -759,6 +784,9 @@
         let group = byId.get(id);
         while (group && !visited.has(group.id) && path.length < 128) { visited.add(group.id); path.unshift(group); group = byId.get(group.parentId); }
         return path;
+    }
+    function resourcePath(resource, groupsById) {
+        return resource.path || groupPath(resource.groupId, groupsById).map(group => group.name).concat(resource.name).join(" / ");
     }
     function groupIds(id, includeSubgroups) {
         if (!state.groups.some(group => group.id === id)) return new Set();
@@ -936,6 +964,8 @@
         if (group.canManage) actions.push(groupManagement(group));
         heading(group.name, t("Resurser och undergrupper som du har åtkomst till."), actions); groupBreadcrumb(group.id);
         appendImportAction();
+        if (state.session.isAccessAdministrator && group.canManage && (group.permissions & 5) !== 5)
+            hint($("content"), t("Import till den här gruppen kräver både Metadata och Ändra. Kontrollera Hantera grupp → Behörigheter."));
         const children = state.groups.filter(child => child.parentId === group.id);
         if (children.length) groupTree(panel($("content"), t("Undergrupper")), children, false);
         const resources = panel($("content"), t("Resurser")); const body = node("div", undefined, "panel-body"); resources.append(body);
@@ -946,24 +976,32 @@
         const paint = () => {
             cards.replaceChildren(); const visible = scopedResources(group.id, descendants.checked, search.value);
             i18n.setText(count, t("Synliga resurser: {count}", {count: visible.length})); resourceCollection(cards, visible, "h3");
-            if (!visible.length) empty(cards, t("Inga synliga resurser i gruppen"), t("Kontrollera sökningen och valet av undergrupper. Bara resurser du har åtkomst till visas."));
+            if (!visible.length) empty(cards, t("Inga synliga resurser i gruppen"), t(group.canManage && !search.value && descendants.checked
+                ? "Välj + Ny resurs för att lägga till en resurs i gruppen. Bara resurser du har åtkomst till visas."
+                : "Kontrollera sökningen och valet av undergrupper. Bara resurser du har åtkomst till visas."));
         };
         search.addEventListener("input", () => { state.groupSearch = search.value; paint(); });
         descendants.addEventListener("change", () => { state.groupIncludeSubgroups = descendants.checked; paint(); });
         browseControls(toolbar,paint);toolbar.append(button(t("Rensa filter"),()=>{search.value="";descendants.checked=true;state.groupSearch="";state.groupIncludeSubgroups=true;paint();search.focus();}));paint();
+    }
+    function resourceBackLink() {
+        if (state.group) return routeLink(t("← Till resursgruppen"), {view:"groups", groupId:state.group.id});
+        if (state.resourceOrigin === "licenses") return routeLink(t("← Licensöversikt"), {view:"licenses"});
+        if (state.resourceOrigin === "accounts") return routeLink(t("← Mina konton"), {view:"vault"}, "", {accountOverview:true});
+        return routeLink(t("← Alla resurser"), {view:"vault"});
     }
     async function resourcePage() {
         state.licenseResources=null;
         const resource = state.resource;
         const epoch = renderEpoch;
 
-        const actions = [state.view === "groups" && state.group
-            ? routeLink(t("← Till resursgruppen"), {view: "groups", groupId: state.group.id})
-            : routeLink(state.accountOverview ? t("← Mina konton") : t("← Alla resurser"), {view: "vault"})];
+        const lists = [];
+        const actions = [resourceBackLink()];
         const secondary=[];
         if (resource.canManage) { actions.push(button(t("Behörigheter"), () => accessDialog(1, resource))); secondary.push(button(t("Byt namn"), () => renameDialog(1, resource)), button(t("Flytta till annan grupp…"), () => moveDialog(1, resource))); }
+        if (window.ValvraImport?.canImport(state)) secondary.push(button(t("Importera lösenord"), openImport));
         if (has(1) && has(4)) secondary.push(button(t("Papperskorg"), recycleBin));
-        if (resource.canManage) secondary.push(button(t("Ta bort resurs"), () => deleteTarget(1, resource), "danger"));
+        if (resource.canManage) secondary.push(button(t("Ta bort resurs"), () => deleteTarget(1, resource, lists.some(list => list.items?.length)), "danger"));
         if(secondary.length)actions.push(actionMenu(t("Resursåtgärder"),secondary));
         const capabilities=[];
         if(has(1))capabilities.push(t("Du kan se listan."));
@@ -971,13 +1009,26 @@
         if(has(4))capabilities.push(t("Du kan lägga till och ändra innehåll."));
         if(resource.canManage)capabilities.push(t("Du kan hantera åtkomst."));
         heading(resource.name,capabilities.join(" "), actions);
-        appendImportAction();
+        if (has(1) && capabilities.length > 1) {
+            const description = $("page-description");
+            const details = node("span", capabilities.join(" "));
+            details.id = "access-details";
+            const toggle = button(t("Din åtkomst"), () => {
+                toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
+            }, "access-toggle");
+            toggle.setAttribute("aria-controls", details.id);
+            toggle.setAttribute("aria-expanded", "false");
+            description.replaceChildren(toggle, details);
+        }
         groupBreadcrumb(resource.groupId, resource.name);
         const canAdd=has(1)&&has(4);
+        const importHelp = !canAdd && state.session.isAccessAdministrator && resource.canManage
+            ? t("Import till den här resursen kräver både Metadata och Ändra. Kontrollera Behörigheter.") : null;
         const addLicense = () => canAdd || state.session.isLicenseAdministrator
             ? [button(t("+ Lägg till licens"),()=>licenseDialog(),"primary")] : [];
         if (!has(1)) {
             empty($("content"), t("Du administrerar åtkomsten"), t("Öppna Behörigheter för att tilldela innehållsåtkomst på resursen eller dess överordnade grupp."));
+            if (importHelp) hint($("content").lastElementChild, importHelp);
             if (state.session.isLicenseAdministrator) {
                 const destinations = await api("/licenses/destinations");
                 if (epoch !== renderEpoch) return;
@@ -986,6 +1037,7 @@
             }
             return;
         }
+        if (importHelp) hint($("content"), importHelp);
         let selected = state.selectedHit;
         const controls=node("div",undefined,"content-search"),search=field(controls,t("Sök i resursen"),"search",selected?.title ?? state.contentFilters[resource.id] ?? "");
         search.maxLength=200;
@@ -995,9 +1047,8 @@
         const records=node("div");$("content").append(controls,records);
         const clear=button(selected ? t("Visa alla poster") : t("Rensa filter"),()=>{search.value="";filterLists();search.focus();});
         controls.append(clear);
-        const passwords = panel(records, t("Lösenord"), canAdd ? [button(t("+ Lägg till lösenord"),()=>secretDialog(),"primary")] : [], "key");
+        const passwords = panel(records, t("Konton och lösenord"), canAdd ? [button(t("+ Lägg till konto"),()=>secretDialog(),"primary")] : [], "key");
         const licenses = panel(records, t("Licenser"), addLicense(), "licenses");
-        const lists = [];
         function addList(parent, path, title, kind, draw) {
             const body = node("div"); parent.append(body);
             parent.hidden = !!selected && selected.kind !== kind;
@@ -1012,7 +1063,8 @@
                 const list = lists.find(entry => entry.kind === selected.kind);
                 if (!list?.items) count.textContent = "";
                 else i18n.setText(count, filtered(list).length
-                    ? t("Endast den valda sökträffen visas. Ändra sökningen för att söka i hela resursen.")
+                    ? selected.created ? t("Den nya posten visas. Välj ”Visa alla poster” för att se hela resursen.")
+                        : t("Endast den valda sökträffen visas. Ändra sökningen för att söka i hela resursen.")
                     : t("Den valda posten är inte längre tillgänglig."));
                 return;
             }
@@ -1085,7 +1137,7 @@
                 if (secondary.length === 1) actions.append(secondary[0]);
                 else actions.append(actionMenu(t("Fler åtgärder"),secondary,secret.title));
                 return [secret.title, String(secret.currentVersion), actions];
-            })).classList.add("mobile-records");
+            })).classList.add("mobile-records", "password-records");
         });
         addList(licenses,"licenses","product","license",(body,visible,all) => {
             if (all.length && !visible.length) hint(body,t("Inga produktnamn matchar sökningen."));
@@ -1153,9 +1205,39 @@
         let name; const body = dialog(t("Byt namn"), t("Spara"), async () => { await api(`/${kind === 0 ? "groups" : "resources"}/${target.id}/rename`, { name: name.value, revision: target.revision }); await load(); });
         name = field(body, t("Namn"), "text", target.name, true); name.maxLength = 200;
     }
-    function deleteTarget(kind, target) {
-        const body = dialog(t("Ta bort · ") + target.name, t("Ta bort"), async () => { await api(`/targets/${kind}/${target.id}/delete`, { deleted: true, revision: target.revision }); await load(); await navigate(navigation.url({view: kind === 0 ? "groups" : "vault"})); });
-        body.append(node("p", t("Endast tomma grupper och resurser kan tas bort. Resurser med bevarad historik måste behållas.")));
+    function deleteTarget(kind, target, hasContent = false) {
+        const path = kind === 0 ? groupPath(target.id).map(group => group.name).join(" / ") : resourcePath(target);
+        const hasChildren = kind === 0 && (state.groups.some(group => group.parentId === target.id)
+            || state.resources.some(resource => resource.groupId === target.id));
+        if (hasContent || hasChildren) {
+            const body = dialog(t(kind === 0 ? "Gruppen kan inte tas bort" : "Resursen kan inte tas bort"));
+            hint(body, path);
+            body.append(node("p", t(kind === 0
+                ? "Flytta först gruppens resurser och undergrupper. Endast en tom grupp kan tas bort."
+                : "Resursen har sparat innehåll. Även poster i papperskorgen och bevarad historik kräver att resursen finns kvar.")));
+            return;
+        }
+        const parentId = kind === 1 ? state.group?.id : state.group?.id === target.id ? target.parentId : state.group?.id;
+        const destination = parentId && state.groups.some(group => group.id === parentId)
+            ? {view:"groups", groupId:parentId} : {view:kind === 0 ? "groups" : "vault"};
+        const body = dialog(t("Ta bort · ") + target.name, t("Ta bort"), async () => {
+            await api(`/targets/${kind}/${target.id}/delete`, {deleted:true, revision:target.revision});
+            return t("”{name}” har tagits bort.", {name:target.name});
+        }, {afterSave:async message => {
+            // A successful deletion must never be resubmitted if the next read fails.
+            const collection = kind === 0 ? "groups" : "resources";
+            state[collection] = state[collection].filter(item => item.id !== target.id);
+            if (kind === 0 && state.resourceGroup === target.id) {
+                state.resourceGroup = "";
+                state.resourceIncludeSubgroups = true;
+            }
+            await navigate(navigation.url(destination));
+            notice(message);
+        }});
+        hint(body, path);
+        body.append(node("p", t(kind === 0
+            ? "Endast en tom grupp kan tas bort. Gruppen, dess direkta behörigheter och ägarkopplingar tas bort permanent."
+            : "Endast en tom resurs utan bevarad historik kan tas bort. Resursen, dess direkta behörigheter och ägarkopplingar tas bort permanent.")));
     }
     async function recycleBin() {
         const resource = state.resource;
@@ -1202,7 +1284,7 @@
                     if (state.resource?.id === resource.id && (renderEpoch === route || instance === dialogInstance)) await render();
                 })];
                 table(list,[t("Post"),t("Typ"),t("Åtgärder")],[
-                    ...secrets.map(x => row(x,"secrets",t("Lösenord"),x.title)),
+                    ...secrets.map(x => row(x,"secrets",t("Konto"),x.title)),
                     ...licenses.map(x => row(x,"licenses",t("Licens"),x.product))
                 ]).classList.add("mobile-records");
             } catch(error) { if (canDisplay(epoch)) retry(error.message); }
@@ -1210,17 +1292,44 @@
         }
         await loadDeleted();
     }
+    async function saveRecord(path, data, createdKind) {
+        const epoch = renderEpoch, instance = dialogInstance;
+        const resourceId = data.resourceId || state.resource.id;
+        const result = await api(path, data);
+        if (epoch !== renderEpoch || instance !== dialogInstance) return;
+        let message;
+        if (createdKind && result?.id) {
+            const title = (createdKind === "account" ? data.title : data.product).trim();
+            const destination = state.resource || state.licenseResources?.find(item => item.id === resourceId);
+            if (destination) message = t("”{title}” har sparats i {resource}.", {title, resource:resourcePath(destination)});
+            // Select the saved ID when a previous filter could hide it, even for duplicate names.
+            // Only metadata is kept in memory. Never reveal or re-read the payload here.
+            if (state.resource && (state.selectedHit || state.contentFilters[resourceId]?.trim())) {
+                state.selectedHit = {kind:createdKind, id:result.id, title, created:true};
+            } else if (state.view === "licenses") {
+                const filters = state.licenseFilters;
+                if (filters.selectedLicenseId || filters.search?.trim() || (filters.filter && filters.filter !== "all")) {
+                    state.licenseFilters = {selectedLicenseId:result.id, selectedResourceId:resourceId,
+                        previous:filters.selectedLicenseId ? filters.previous : filters};
+                }
+            }
+        }
+        await render();
+        return message;
+    }
     function secretDialog(secret) {
             let title, username, password, notes, profile,change,replacementEpoch=0;
             const replacing = () => !secret || change.value === "1";
-            const body = dialog(secret ? t("Ändra lösenord") : t("Lägg till lösenord"), t("Spara"), async () => {
+            const body = dialog(secret ? t("Ändra konto") : t("Lägg till konto"), t("Spara"), async () => {
                 const replace=replacing();
                 if(replace&&!password.value.trim())throw new Error(t("Ange ett lösenord för ersättningen."));
                 const data = { title: title.value, secretChange:replace?1:0,payload: replace?{ username: username.value, password: password.value, notes: notes.value }:null, ldapProfileId: profile?.value || null, revision: secret?.revision || 0 };
-                await api(secret ? `/secrets/${secret.id}/update` : `/resources/${state.resource.id}/secrets`, data); await render();
+                return saveRecord(secret ? `/secrets/${secret.id}/update` : `/resources/${state.resource.id}/secrets`, data, secret ? null : "account");
             });
+            hint(body, t("Resurs") + " · " + resourcePath(state.resource));
             if (secret && !has(2)) hint(body, t("Du saknar läsrätt. Metadata kan ändras med bevarade hemligheter. Om du väljer ersättning måste du ange alla hemliga värden som ska sparas."));
-            title = field(body, t("Benämning"), "text", secret?.title || "", true); title.maxLength = 200;
+            hint(body, t("Du sparar inloggningsuppgifter i Valvra. Kontot i ursprungssystemet påverkas inte."));
+            title = field(body, t("Kontotitel"), "text", secret?.title || "", true); title.maxLength = 200;
             if(secret) change=select(body,t("Lösenord och hemliga fält"),[["0",t("Behåll befintliga värden")],["1",t("Ersätt alla hemliga fält")]],"0");
             const replacement=node("div");body.append(replacement);
             let readSaved;
@@ -1361,8 +1470,21 @@
         return true;
     }
     function deleteSecret(secret) {
-        const body = dialog(t("Ta bort lösenord"), t("Ta bort"), async () => { await api(`/secrets/${secret.id}/deleted`, { deleted: true, revision: secret.revision }); await render(); });
-        body.append(node("p", t("Ta bort {title}? Historiska versioner bevaras krypterade.", {title: secret.title})));
+        const body = dialog(t("Ta bort konto"), t("Ta bort"), async () => {
+            await api(`/secrets/${secret.id}/deleted`, {deleted:true, revision:secret.revision});
+            await refreshAfterRemoval(secret.id);
+            return t("Kontot finns under Resursåtgärder → Papperskorg.");
+        });
+        hint(body, t("Resurs") + " · " + resourcePath(state.resource));
+        body.append(node("p", t("Flytta kontot ”{title}” till resursens papperskorg? Du kan återställa det där. Historiska versioner bevaras krypterade.", {title:secret.title})));
+    }
+    async function refreshAfterRemoval(id) {
+        if (state.selectedHit?.id === id) {
+            state.selectedHit = null;
+            delete state.contentFilters[state.resource.id];
+        }
+        if (state.licenseFilters.selectedLicenseId === id) state.licenseFilters = state.licenseFilters.previous || {};
+        await render();
     }
     function historyTable(body, versions, actionsFor) {
         if (!versions.length) {hint(body,t("Det finns inga sparade versioner.")); return;}
@@ -1399,8 +1521,14 @@
     }
     function directoryPicker(parent,options={}) {
         const picker = node("fieldset"); picker.append(node("legend", t("Mottagare"))); parent.append(picker); parent = picker;
-        const kind = select(parent, t("Typ"), [["0", t("Användare")], ["1", t("AD-grupp")]]); const query = field(parent, t("Sök i Active Directory"), "text"); query.minLength = 2; query.maxLength = 128;
-        const search = button(t("Sök"), runSearch, "", false); parent.append(search);
+        const controls = node("div", undefined, "directory-search");
+        parent.append(controls);
+        const type = controlGroup(controls);
+        const kind = select(type, t("Typ"), [["0", t("Användare")], ["1", t("AD-grupp")]]);
+        const query = field(controlGroup(controls), t("Sök i Active Directory"), "text");
+        query.minLength = 2; query.maxLength = 128;
+        const search = button(t("Sök"), runSearch, "", false);
+        controls.append(search);
         const results = select(parent, t("Välj träff"), [["", t("Sök och välj en träff")]]); let subjects = [];
         const status = node("p", undefined, "hint"); status.setAttribute("role", "status"); parent.append(status);
         let searchEpoch = 0;
@@ -1431,7 +1559,7 @@
         results.addEventListener("change", () => { const subject = subjects.find(x => x.id === results.value); status.textContent = subject ? friendlyAccount(subject.name,subject.samAccountName) : "";options.changed?.(); });
         const pick = () => { const selected = subjects.find(x => x.id === results.value); if (!selected) throw new Error(t("Sök och välj en användare eller grupp först.")); return selected; };
         pick.onlyUsers = enabled => { if (enabled && kind.value !== "0") { kind.value = "0"; reset(); } kind.disabled = enabled; };
-        if(options.usersOnly){pick.onlyUsers(true);kind.hidden=true;kind.previousElementSibling.hidden=true;}
+        if (options.usersOnly) { pick.onlyUsers(true); type.hidden = true; }
         const initialEpoch=searchEpoch;
         api((options.searchPath||"/directory")+"/active").then(people=>{
             if(initialEpoch!==searchEpoch||!results.isConnected||!$("dialog").open||kind.value!=="0")return;
@@ -1512,44 +1640,130 @@
         if (kind === 0) hint(body, t("Ändringen gäller även resurser och undergrupper som ärver denna tilldelning."));
     }
     function grantDialog(kind, target, existing, access, reopen) {
-        let pick, temporary, start, expiry,metadata; const checks = [];
-        const body = dialog(t(existing?"Ändra åtkomst · ":"Tilldela åtkomst · ") + target.name, t(existing?"Spara":"Tilldela"), async () => {
-            const subject = pick(); const temp = temporary.value === "temporary";
-            const permissions = temp ? 3 : checks.filter(x => x.input.checked).reduce((value, x) => value | x.bit,existing?(metadata.checked?1:0):1);
-            const startsAt=temporary.value!=="permanent"?(existing?.startsAt&&start.value===initialStart?existing.startsAt:new Date(start.value).toISOString()):null;
-            const expiresAt=temp?(existing&&expiry.value===initialExpiry?existing.expiresAt:new Date(expiry.value).toISOString()):null;
-            if(temp&&(!start.value||!expiry.value||new Date(expiresAt)<=new Date(startsAt)))throw new Error(t("Till måste vara efter Från."));
-            await api(existing?`/grants/${existing.id}/update`:"/grants",existing?{permissions,startsAt,expiresAt,revision:existing.revision}:{ targetKind: kind, targetId: target.id, subjectKind: subject.kind, provider: subject.provider, subjectId: subject.id,
-                permissions, startsAt, expiresAt }); await load();
+        let pick, metadata;
+        const checks = [];
+        const body = dialog(t(existing ? "Ändra åtkomst · " : "Tilldela åtkomst · ") + target.name, t(existing ? "Spara" : "Tilldela"), async () => {
+            const subject = pick();
+            const temp = temporary.value === "temporary";
+            const permissions = selectedRights();
+            if (!temp && !preset.value) throw new Error(t("Välj behörighet för tilldelningen utan slutdatum."));
+            const startsAt = temporary.value !== "permanent"
+                ? (existing?.startsAt && start.value === initialStart ? existing.startsAt : new Date(start.value).toISOString()) : null;
+            const expiresAt = temp ? (existing?.expiresAt && expiry.value === initialExpiry ? existing.expiresAt : new Date(expiry.value).toISOString()) : null;
+            if (temp && (!start.value || !expiry.value || new Date(expiresAt) <= new Date(startsAt))) throw new Error(t("Till måste vara efter Från."));
+            await api(existing ? `/grants/${existing.id}/update` : "/grants", existing
+                ? {permissions, startsAt, expiresAt, revision:existing.revision}
+                : {targetKind:kind, targetId:target.id, subjectKind:subject.kind, provider:subject.provider, subjectId:subject.id, permissions, startsAt, expiresAt});
+            await load();
         }, {back:() => reopen(), afterSave:reopen});
-        if(existing){body.append(identityLabel(access,existing));const resolved=access.subjects?.find(x=>x.id===existing.subjectId&&x.provider===existing.provider&&x.kind===existing.subjectKind);const subject={id:existing.subjectId,provider:existing.provider,kind:existing.subjectKind,name:resolved?.name||existing.subjectId,samAccountName:resolved?.samAccountName};pick=()=>subject;pick.selected=pick;pick.onlyUsers=()=>{};}
-        else pick = directoryPicker(body,{changed:()=>summary()});
-        temporary = select(body, t("Giltighet"), [["permanent", t("Tills vidare")],...(existing?.startsAt&&!existing.expiresAt?[["scheduled",t("Från ett startdatum, utan slutdatum")]]:[]),...(!existing||existing.subjectKind===0?[["temporary", t("Tillfällig läsrätt – endast användare")]]:[])],existing?.expiresAt?"temporary":existing?.startsAt?"scheduled":"permanent");
-        const preset=select(body,t("Åtkomstuppgift"),[["1",t("Endast se listan")],["3",t("Läsa och kopiera")],["7",t("Läsa och ändra")],["custom",t("Anpassade rättigheter")]],existing?"custom":"1");
-        const permissions = node("fieldset"); permissions.append(node("legend", t("Rättigheter"))); body.append(permissions);
-        if(existing){metadata=field(permissions,t("Visa innehållslistor (Metadata)"),"checkbox");metadata.checked=!!(existing.permissions&1);}
-        else hint(permissions, t("Metadataåtkomst ingår alltid. Välj inga ytterligare rättigheter för endast metadata."));
-        [[2, t("Läsa hemligheter")], [4, t("Ändra innehåll")], [8, t("Hantera behörigheter")], [16, t("Testa mot LDAP")]].forEach(([bit, label]) => { const row = node("div", undefined, "check-row"); const input = field(row, label, "checkbox"); input.value = "on";input.checked=!!(existing?.permissions&bit); checks.push({ bit, input }); permissions.append(row); });
-        const times = node("div", undefined, "field-row"); const localDate = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
-        const initialStart=localDate(existing?.startsAt?new Date(existing.startsAt):new Date()),initialExpiry=localDate(existing?.expiresAt?new Date(existing.expiresAt):new Date(Date.now()+3600000));
-        start = field(controlGroup(times), t("Från"), "datetime-local", initialStart); expiry = field(controlGroup(times), t("Till"), "datetime-local", initialExpiry); body.append(times); times.hidden = !existing?.expiresAt;
-        const review=node("section",undefined,"panel");review.setAttribute("aria-label",t("Kontrollera tilldelningen"));review.append(node("h3",t("Kontrollera tilldelningen")));const reviewText=node("p");reviewText.setAttribute("role","status");review.append(reviewText);body.append(review);
-        if(kind===0)hint(review,t("Tilldelningen gäller gruppen och dess ärvande undergrupper och resurser."));
-        function summary(){
-            if(!pick||!temporary||!start||!expiry)return;
-            const subject=pick.selected(),bits=temporary.value==="temporary"?3:checks.filter(x=>x.input.checked).reduce((value,x)=>value|x.bit,existing?(metadata.checked?1:0):1);
-            const path=groupPath(kind===0?target.id:target.groupId).map(x=>x.name).concat(kind===1?[target.name]:[]).join(" / ");
-            reviewText.textContent=(subject?friendlyAccount(subject.name,subject.samAccountName):t("Sök och välj en användare eller grupp först."))+" — "+path+" — "+rights(bits)+" — "+(temporary.value==="temporary"?date(start.value)+" – "+date(expiry.value):temporary.value==="scheduled"?date(start.value)+" – "+t("Tills vidare"):t("Tills vidare"));
+        if (existing) {
+            body.append(identityLabel(access, existing));
+            const resolved = access.subjects?.find(x => x.id === existing.subjectId && x.provider === existing.provider && x.kind === existing.subjectKind);
+            const subject = {id:existing.subjectId, provider:existing.provider, kind:existing.subjectKind, name:resolved?.name || existing.subjectId, samAccountName:resolved?.samAccountName};
+            pick = () => subject;
+            pick.selected = pick;
+            pick.onlyUsers = () => {};
+        } else pick = directoryPicker(body, {changed:() => summary()});
+
+        const choices = node("div", undefined, "grant-fields");
+        body.append(choices);
+        const temporary = select(controlGroup(choices), t("Giltighet"), [
+            ["permanent", t("Tills vidare")],
+            ...(existing?.startsAt && !existing.expiresAt ? [["scheduled", t("Från ett startdatum, utan slutdatum")]] : []),
+            ...(!existing || existing.subjectKind === 0 ? [["temporary", t("Tillfällig läsrätt – endast användare")]] : [])
+        ], existing?.expiresAt ? "temporary" : existing?.startsAt ? "scheduled" : "permanent");
+
+        // Temporary read is a fixed override. Never overwrite the indefinite draft,
+        // especially custom grants whose Metadata or Read bits may be absent.
+        let indefinitePreset = existing?.expiresAt ? "" : existing ? "custom" : "1";
+        const preset = select(controlGroup(choices), t("Behörighet"), [
+            ...(existing?.expiresAt ? [["", t("Välj behörighet")]] : []),
+            ["1", t("Endast se listan")], ["3", t("Läsa och kopiera")],
+            ["7", t("Läsa och ändra")], ["custom", t("Anpassade rättigheter")]
+        ], indefinitePreset);
+        preset.required = true;
+        const permissions = node("fieldset");
+        permissions.append(node("legend", t("Rättigheter")));
+        body.append(permissions);
+        if (existing) {
+            metadata = field(permissions, t("Visa innehållslistor (Metadata)"), "checkbox");
+            metadata.checked = !!(existing.permissions & 1);
+            metadata.addEventListener("change", summary);
+        } else hint(permissions, t("Metadataåtkomst ingår alltid. Välj inga ytterligare rättigheter för endast metadata."));
+        for (const [bit, label] of [[2,t("Läsa hemligheter")], [4,t("Ändra innehåll")], [8,t("Hantera behörigheter")], [16,t("Testa mot LDAP")]]) {
+            const row = node("div", undefined, "check-row");
+            const input = field(row, label, "checkbox");
+            input.checked = !existing?.expiresAt && !!(existing?.permissions & bit);
+            input.addEventListener("change", summary);
+            checks.push({bit, input});
+            permissions.append(row);
         }
-        const refreshRights=()=>{permissions.hidden=preset.value!=="custom";summary();};
-        preset.addEventListener("change",()=>{if(preset.value!=="custom"){if(metadata)metadata.checked=true;checks.forEach(x=>x.input.checked=!!(Number(preset.value)&x.bit));}refreshRights();});
-        checks.forEach(x=>x.input.addEventListener("change",summary));start.addEventListener("input",summary);expiry.addEventListener("input",summary);
-        const interval=()=>{const temp=temporary.value==="temporary";times.hidden=temporary.value==="permanent";start.required=!times.hidden;start.disabled=times.hidden;expiry.required=temp;expiry.disabled=!temp;expiry.hidden=!temp;expiry.labels[0].hidden=!temp;start.step=expiry.step="1";};
-        temporary.addEventListener("change", () => { const temp = temporary.value === "temporary"; pick.onlyUsers(temp);interval();preset.disabled=temp;if(temp)preset.value="3";if(metadata){metadata.disabled=temp;if(temp)metadata.checked=true;} checks.forEach(x => { x.input.disabled = temp; if (temp) x.input.checked = x.bit === 2; });refreshRights(); });
-        if(metadata)metadata.addEventListener("change",summary);interval();
-        if(existing?.expiresAt){preset.disabled=true;if(metadata)metadata.disabled=true;checks.forEach(x=>x.input.disabled=true);}
-        refreshRights();
-        hint(body, t(existing?"Befintliga rättigheter bevaras tills du ändrar dem. Tillfällig rätt stoppar framtida utlämning men kan inte återkalla ett redan kopierat lösenord.":"Metadataåtkomst ingår. Vid tillfällig rätt är Från och Till obligatoriska. Tillfällig rätt stoppar framtida utlämning men kan inte återkalla ett redan kopierat lösenord."));
+        const times = node("div", undefined, "field-row");
+        const localDate = value => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+        const initialStart = localDate(existing?.startsAt ? new Date(existing.startsAt) : new Date());
+        const initialExpiry = localDate(existing?.expiresAt ? new Date(existing.expiresAt) : new Date(Date.now() + 3600000));
+        const start = field(controlGroup(times), t("Från"), "datetime-local", initialStart);
+        const expiry = field(controlGroup(times), t("Till"), "datetime-local", initialExpiry);
+        start.step = expiry.step = "1";
+        start.addEventListener("input", summary);
+        expiry.addEventListener("input", summary);
+        body.append(times);
+
+        const review = node("section", undefined, "grant-review");
+        review.setAttribute("aria-label", t("Kontrollera tilldelningen"));
+        const live = node("div");
+        live.setAttribute("role", "status");
+        live.setAttribute("aria-atomic", "true");
+        review.append(node("h3", t("Kontrollera tilldelningen")), live);
+        body.append(review);
+        const path = groupPath(kind === 0 ? target.id : target.groupId).map(x => x.name).concat(kind === 1 ? [target.name] : []).join(" / ");
+        if (kind === 0) hint(review, t("Tilldelningen gäller gruppen och dess ärvande undergrupper och resurser."));
+        function selectedRights() {
+            if (temporary.value === "temporary") return 3;
+            if (!preset.value) return 0;
+            return checks.reduce((bits, item) => item.input.checked ? bits | item.bit : bits, !metadata || metadata.checked ? 1 : 0);
+        }
+        function summary() {
+            const subject = pick.selected();
+            const bits = selectedRights();
+            const duration = temporary.value === "permanent" ? t("Tills vidare")
+                : date(start.value) + " – " + (temporary.value === "scheduled" ? t("Tills vidare") : date(expiry.value));
+            const level = preset.value === "custom" ? rights(bits) || t("Ingen") : preset.selectedOptions[0].textContent;
+            live.replaceChildren(
+                node("p", subject ? friendlyAccount(subject.name, subject.samAccountName) + " · " + path : path),
+                node("strong", level + " · " + duration)
+            );
+            if (!subject) hint(live, t("Sök och välj en användare eller grupp först."));
+            if (!preset.value) hint(live, t("Välj behörighet för tilldelningen utan slutdatum."));
+            else if (bits === 1) hint(live, t("Ger åtkomst till listan utan att ge läsrätt till lösenord eller licensnycklar."));
+            else if (bits === 3) hint(live, t("Ger rätt att visa lösenord och licensnycklar samt kopiera lösenord."));
+            else if (bits === 7) hint(live, t("Ger rätt att läsa och ändra innehåll samt kopiera lösenord."));
+        }
+        function updateValidity() {
+            const temp = temporary.value === "temporary";
+            pick.onlyUsers(temp);
+            times.hidden = temporary.value === "permanent";
+            start.required = !times.hidden;
+            start.disabled = times.hidden;
+            expiry.required = temp;
+            expiry.disabled = expiry.hidden = expiry.labels[0].hidden = !temp;
+            preset.disabled = temp;
+            preset.value = temp ? "3" : indefinitePreset;
+            permissions.hidden = preset.value !== "custom";
+            summary();
+        }
+        preset.addEventListener("change", () => {
+            indefinitePreset = preset.value;
+            if (preset.value !== "custom") {
+                if (metadata) metadata.checked = true;
+                checks.forEach(({input, bit}) => { input.checked = !!(Number(preset.value) & bit); });
+            }
+            permissions.hidden = preset.value !== "custom";
+            summary();
+        });
+        temporary.addEventListener("change", updateValidity);
+        updateValidity();
+        hint(body, t(existing ? "Befintliga rättigheter bevaras tills du ändrar dem. Tillfällig rätt stoppar framtida utlämning men kan inte återkalla ett redan kopierat lösenord." : "Metadataåtkomst ingår. Vid tillfällig rätt är Från och Till obligatoriska. Tillfällig rätt stoppar framtida utlämning men kan inte återkalla ett redan kopierat lösenord."));
     }
     function ownerDialog(kind, target, reopen) {
         let pick; const body = dialog(t("Lägg till ägare · ") + target.name, t("Lägg till ägare"), async () => { const subject = pick(); await api("/owners", { targetKind: kind, targetId: target.id, subjectKind: subject.kind, provider: subject.provider, subjectId: subject.id }); await load(); }, {back:() => reopen(), afterSave:reopen});
@@ -1603,8 +1817,8 @@
             if (resource?.permissions & 4) secondary.push(button(t("Ändra"), () => licenseDialog(license)));
             secondary.push(button(t("Tilldelningar"), () => assignmentDialog(license, resource)),button(t("Historik"), () => licenseHistory(license, resource)));
             if (resource?.permissions & 4) secondary.push(button(t("Ta bort"), () => {
-                const body = dialog(t("Ta bort licens · ") + license.product, t("Ta bort"), async () => { await api(`/licenses/${license.id}/deleted`, { deleted: true, revision: license.revision }); await render();return t("Licensen finns i resursens papperskorg."); });
-                hint(body,t("Resurs")+": "+(resource?(resource.path||groupPath(resource.groupId).map(x=>x.name).concat(resource.name).join(" / ")):license.resourceId));
+                const body = dialog(t("Ta bort licens · ") + license.product, t("Ta bort"), async () => { await api(`/licenses/${license.id}/deleted`, { deleted: true, revision: license.revision }); await refreshAfterRemoval(license.id);return t("Licensen finns i resursens papperskorg."); });
+                hint(body,t("Resurs")+": "+(resource?resourcePath(resource):license.resourceId));
                 hint(body,t("Tilldelade platser: {count}",{count:license.assignedSeats}));
                 body.append(node("p", t("Licensen flyttas till resursens papperskorg. Tilldelningar bevaras för återställning.")));
                 if(resource?.canOpenResource!==false)body.append(routeLink(t("Öppna resursen"),{view:"vault",resourceId:license.resourceId}));
@@ -1614,7 +1828,7 @@
             product.append(node("strong", license.product));
             if (license.vendor) product.append(node("p", license.vendor, "hint"));
             if(!scoped&&resource?.canOpenResource===false)product.append(node("p",resource.path,"hint"));
-            if(!scoped&&resource&&resource.canOpenResource!==false)product.append(routeLink((resource.path||groupPath(resource.groupId).map(x=>x.name).concat(resource.name).join(" / ")),{view:"vault",resourceId:resource.id}));
+            if(!scoped&&resource&&resource.canOpenResource!==false)product.append(routeLink(resourcePath(resource),{view:"vault",resourceId:resource.id}));
             const status = expiryStatus(license.expiresAt, now);
             const expiry = node("div", undefined, "license-expiry");
             expiry.append(node("span", status === "none" ? t("Utan slutdatum") : date(license.expiresAt)));
@@ -1641,9 +1855,9 @@
             writableResources.length ? [button(t("+ Lägg till licens"), () => licenseDialog(null,writableResources),"primary"),
                 button(t("Papperskorg för licenser"),()=>licenseRecycleDialog(writableResources))] : []);
         if (state.licenseFilters.selectedLicenseId) {
-            const {selectedLicenseId, selectedResourceId} = state.licenseFilters;
-            const selected = panel($("content"), t("Vald licens"), [button(t("Visa alla licenser"), async () => {
-                state.licenseFilters = {};
+            const {selectedLicenseId, selectedResourceId, previous} = state.licenseFilters;
+            const selected = panel($("content"), t("Vald licens"), [button(t(previous ? "Tillbaka till filtrerade licenser" : "Visa alla licenser"), async () => {
+                state.licenseFilters = previous || {};
                 await render();
                 if (state.view === "licenses") focusHeading();
             })]);
@@ -1684,7 +1898,8 @@
         count.setAttribute("role", "status");
         const section = panel($("content"), t("Programlicenser"), [count]);
         section.append(results);
-        const resourceNames = new Map(destinations.map(resource => [resource.id, resource.path || resource.name]));
+        const groupsById = new Map(state.groups.map(group => [group.id, group]));
+        const resourceNames = new Map(destinations.map(resource => [resource.id, resourcePath(resource, groupsById)]));
         const resourceName = license => resourceNames.get(license.resourceId) || "";
         let filter = state.licenseFilters.filter || "all";
         const summaries = [
@@ -1765,15 +1980,15 @@
             const body = dialog(license ? t("Ändra licens") : t("Lägg till licens"), t(license?"Spara":"Lägg till licens"), async () => {
                 const mode = license ? Number(change.value) : 1;
                 if (mode === 1 && !key.value.trim()) throw new Error(t("Ange en ny licensnyckel eller välj att behålla eller tömma nyckeln."));
-                await api(license ? `/licenses/${license.id}/update` : "/licenses", { resourceId: resourcePicker ? resourcePicker.value : resourceId, product: product.value, vendor: vendor.value, purchaseReference: reference.value,
+                return saveRecord(license ? `/licenses/${license.id}/update` : "/licenses", { resourceId: resourcePicker ? resourcePicker.value : resourceId, product: product.value, vendor: vendor.value, purchaseReference: reference.value,
                     seats: Number(seats.value), expiresAt: expiry.value===originalDate?originalExpiry:expiry.value ? new Date(expiry.value + "T23:59:59").toISOString() : null,
-                    secretChange: mode, payload: mode === 1 ? { licenseKey: key.value, notes: notes.value } : null, revision: license?.revision || 0 }); await render();
+                    secretChange: mode, payload: mode === 1 ? { licenseKey: key.value, notes: notes.value } : null, revision: license?.revision || 0 }, license ? null : "license");
             });
-            if (writableResources) { resourcePicker = select(body, t("Resurs"), [["",t("Välj en destinationsresurs")],...writableResources.map(x => [x.id,(x.path||groupPath(x.groupId).map(g=>g.name).concat(x.name).join(" / "))+" · "+x.id])],""); resourcePicker.required=true; }
-            if (license) {
+            if (writableResources) { resourcePicker = select(body, t("Resurs"), [["",t("Välj en destinationsresurs")],...writableResources.map(x => [x.id,resourcePath(x)+" · "+x.id])],""); resourcePicker.required=true; }
+            if (!writableResources) {
                 const resource = (state.licenseResources || state.resources).find(item => item.id === resourceId);
                 if (resource) {
-                    const path = resource.path || groupPath(resource.groupId).map(group => group.name).concat(resource.name).join(" / ");
+                    const path = resourcePath(resource);
                     hint(body, t("Resurs") + " · " + path);
                 }
             }
@@ -1850,7 +2065,7 @@
             hint(form,t("{available} platser tillgängliga.",{available}));
             mode = select(form, t("Tilldela till"), [["user", t("Användare")], ["resource", t("Resurs")]]);
             const users = node("div"); pick = directoryPicker(users,{searchPath:`/licenses/${license.id}/people`,usersOnly:true});form.append(users);
-            const resources = node("div"); target = select(resources, t("Resurs"), [["",t("Välj en destinationsresurs")],...(state.licenseResources||state.resources).filter(x=>x.permissions&1).map(x=>[x.id,(x.path||groupPath(x.groupId).map(g=>g.name).concat(x.name).join(" / "))+" · "+x.id])],"");form.append(resources);resources.hidden=true;target.disabled=true;
+            const resources = node("div"); target = select(resources, t("Resurs"), [["",t("Välj en destinationsresurs")],...(state.licenseResources||state.resources).filter(x=>x.permissions&1).map(x=>[x.id,resourcePath(x)+" · "+x.id])],"");form.append(resources);resources.hidden=true;target.disabled=true;
             mode.addEventListener("change",()=>{pick.clear();target.value="";users.hidden=mode.value!=="user";users.querySelector("fieldset").disabled=users.hidden;resources.hidden=mode.value!=="resource";target.disabled=mode.value!=="resource";target.required=!target.disabled;});
             seats = field(form, t("Antal platser"), "number", "1", true); seats.min = "1"; seats.max = String(available);
         });add.disabled=!available;body.append(add);if(!available)hint(body,t("Alla platser är tilldelade. Återta en tilldelning innan du lägger till en ny."));}
@@ -1932,7 +2147,7 @@
                 state.auditFilters = {...read(), offset:0, applied:{...expiredFilters, snapshotId:undefined, offset:0}};
                 const unavailable = node("button", t("Exportera denna sida"), "button");
                 unavailable.disabled = true;
-                $("content").replaceChildren(message, button(t("Uppdatera auditvyn"), render), unavailable);
+                $("content").replaceChildren(message, button(t("Hämta senaste händelser"), render), unavailable);
             } else {
                 state.auditFilters = {};
                 $("content").replaceChildren(message, button(t("Försök igen"), start));
@@ -1946,7 +2161,7 @@
             try {
             const events = await api("/audit?" + query(requested)); if (epoch !== renderEpoch || requestEpoch !== paintEpoch) return;
             applied={...requested,snapshotId:events.snapshotId||requested.snapshotId};hasResults=true;rowCount=events.length;remember();results.replaceChildren();
-            snapshotInfo.textContent=events.capturedAt?t("Auditvy från {captured}, giltig till {expires}. Signaturer verifierades när vyn lästes. Uppdatera auditvyn för nya händelser.",{captured:date(events.capturedAt),expires:date(events.expiresAt)}):t("Auditvyn saknar en stabil ögonblicksbild. Uppdatera innan export.");
+            snapshotInfo.textContent=events.capturedAt?t("Auditvy från {captured}, giltig till {expires}. Signaturer verifierades när vyn lästes. Välj ”Hämta senaste händelser” för att uppdatera.",{captured:date(events.capturedAt),expires:date(events.expiresAt)}):t("Auditvyn saknar en stabil ögonblicksbild. Uppdatera innan export.");
             count.textContent = events.length + t(" händelser visas på sida ") + (applied.offset / 200 + 1) + ".";
             if (!events.length) { empty(results, t("Inga händelser"), t("Ändra filtret eller gå till föregående sida.")); return; }
             table(results, [t("Tid"), t("Aktör"), t("Operation"), t("Resurs / resursgrupp"), t("Resultat"), t("Verifiering"),t("Tekniska detaljer")], events.map(x => {
@@ -1985,7 +2200,7 @@
             try {
                 const response = await fetch("/api/audit/export?" + query(applied), {
                     mode: "same-origin", redirect: "error", credentials: "same-origin", cache: "no-store",
-                    headers: {"Accept": "application/json", "X-Valvra-Language": i18n.language}
+                    headers: {"Accept": "application/json", "X-Valvra-Language": i18n.language, "X-CSRF-TOKEN": state.session.csrfToken}
                 });
                 if (!current()) return;
                 if (response.status === 401 || response.status === 403) { accessChanged(); return; }
@@ -2004,7 +2219,7 @@
             } catch (error) {
                 if (current()) throw error instanceof TypeError ? new Error(t("Auditexporten misslyckades.")) : error;
             }
-        });const refreshAudit=button(t("Uppdatera auditvyn"),()=>paint({...applied,snapshotId:undefined,offset:0}));
+        });const refreshAudit=button(t("Hämta senaste händelser"),()=>paint({...applied,snapshotId:undefined,offset:0}));
         const clearFilters=button(t("Rensa filter"),()=>{
             for(const input of [from,to,actor,actorChoice,action,operationChoice,resource,group]) input.value="";
             actorProvider=""; descendants.checked=true; remember();
@@ -2020,7 +2235,7 @@
         const paging = node("div", undefined, "actions");paging.append(previous,next);$("content").append(paging);await paint(applied);
     }
     function auditActionLabel(code){const labels={"Access.Update":"Ändra åtkomst","Access.Exclude":"Undanta åtkomst","Access.Restore":"Återställ åtkomst","Group.Delete":"Ta bort resursgrupp","Resource.Delete":"Ta bort resurs","Owner.Add":"Lägg till ägare","Owner.Remove":"Ta bort ägare","GlobalRoles.Update":"Ändra globala roller","Secret.Undelete":"Återställ borttaget lösenord","License.Delete":"Ta bort licens","License.Undelete":"Återställ borttagen licens","Group.Create":"Skapa resursgrupp","Group.Rename":"Byt namn på resursgrupp","Group.Move":"Flytta resursgrupp","Resource.Create":"Skapa resurs","Resource.Rename":"Byt namn på resurs","Resource.Move":"Flytta resurs","Session.Identified":"Verifiera inloggning","Secret.Create":"Skapa lösenord","Secret.Update":"Ändra lösenord","Secret.Reveal":"Visa lösenord","Secret.Copy":"Kopiera lösenord","Secret.Delete":"Ta bort lösenord","Secret.RestoreRead":"Läs version för återställning","License.Create":"Lägg till licens","License.Update":"Ändra licens","License.Reveal":"Visa licensnyckel","License.Assign":"Tilldela licensplatser","License.Unassign":"Ta bort platstilldelning","Access.Grant":"Tilldela behörighet","Access.Revoke":"Återkalla behörighet","Access.Denied":"Åtkomst nekad","Audit.Export":"Exportera auditlogg"};return Object.hasOwn(labels,code)?t(labels[code]):code;}
-    document.querySelectorAll("[data-view],.brand").forEach(bindRouteLink);
+    document.querySelectorAll("[data-view],.brand").forEach(link => bindRouteLink(link));
     window.addEventListener("resize",()=>closeActionMenu?.());
     // Scrolling a menu trigger into view can dispatch a delayed scroll after it
     // opens. Re-anchor the popup instead of closing it during that interaction.

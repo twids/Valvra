@@ -20,6 +20,8 @@ The migration/installation identity must never be used as the runtime identity. 
 
 Installation scripts: [MSSQL](../deploy/audit-sqlserver.sql) and [PostgreSQL](../deploy/audit-postgresql.sql). Run them as DBA in the audit database. Preserve the defined primary key and do not add other unique indexes without changing redelivery handling.
 
+On PostgreSQL, setup checks effective privileges and roles the login can assume with `SET ROLE`, including roles with inheritance disabled. Remove paths to table, schema or database ownership, administrative roles, schema creation, triggers, updates, deletes and truncation before retrying setup. Review both logins when a separate reader is configured.
+
 ## Delivery and outages
 
 Each event receives a UUID, UTC timestamp, the actor's stable provider/ID, target ID, operation, outcome and correlation ID. Passwords, license keys, account passwords, secret notes and cryptographic keys must never appear in audit records.
@@ -36,11 +38,13 @@ Identical redeliveries are deduplicated through `(EventId, PayloadHash)`, withou
 
 ## Filter by resource and resource group
 
+**API clients** must obtain `csrfToken` from `GET /api/session`, retain the antiforgery cookie and send both that cookie and the token in the `X-CSRF-TOKEN` header with `GET /api/audit/export`. Use the same signed-in identity. This also applies to exports without a snapshot. A direct download link cannot supply the header. The web interface supplies it automatically.
+
 The audit view has separate selectors for **Resource** and **Resource group**, plus **Include subgroups** (enabled by default). They can be combined with date, actor and operation. All selections are combined with AND. A group without subgroups shows the group's own events and its directly associated resources. With subgroups enabled, historical descendant groups and their resources are included. Export this page uses the same filters and page position as the list, up to 200 events.
 
 Changing a field does not apply it until **Filter** is pressed. Unapplied changes are marked; paging and export continue to use the displayed, applied query. Previous is unavailable on the first page; Next is unavailable after a short page. A full 200-event page may be followed by an empty page. Failed updates keep previous results visible, identify the failure, and offer an explicit read-only Retry.
 
-The browser captures a stable, server-held audit view when applying filters. Paging and **Export this page** use its opaque ID, so new matching events cannot shift the displayed/exported rows. **Refresh audit view** explicitly captures current events and returns to page one. Signature status describes verification at capture time. Snapshot expiry is shown; an expired view requires refresh rather than replaying its expired ID.
+The browser captures a stable, server-held audit view when applying filters. Paging and **Export this page** use its opaque ID, so new matching events cannot shift the displayed/exported rows. **Load latest events** captures current events on page one using the last applied filters. Unapplied changes stay in the form. This is the only refresh control in the audit log. Signature status describes verification at capture time. When the displayed view expires, choose **Load latest events** to capture a new one.
 
 Snapshots contain verified audit metadata plus explicitly marked invalid rows. They are immutable serialized data, bound to the actor provider/ID and exact filter criteria. Current enabled-auditor authorization is required on every page/export, and export requires an audit acknowledgement before bytes are released. Snapshots expire after five minutes; each process retains at most two per actor, 32 overall, 8 MiB per snapshot and 32 MiB of cached payload bytes. Oversized views require narrower filters. Restart, eviction or a request reaching another worker expires the view; multi-worker deployments require affinity or a future shared store. The browser keeps snapshot IDs only in page memory, not persisted storage or navigation URLs. API clients omitting `snapshotId` on export retain the legacy live-query export behavior.
 

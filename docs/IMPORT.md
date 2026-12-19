@@ -1,6 +1,8 @@
 # Password import
 
-Import requires the **Access Administrator** role and the destination's metadata and modify permissions. Creating hierarchy also requires management rights. Administrators do not automatically receive content access. The import endpoint enforces these requirements; normal content editors retain manual creation rights. Choose **Import passwords** from administration or a writable resource. Import supports UTF-8 CSV/TSV with a header row, at most 2 MiB, 64 columns and 1,000 entries. Comma, semicolon and tab separators are detected automatically or can be selected. Quoted delimiters, escaped quotes and multiline fields are supported. Other file encodings must be converted before import.
+Import requires the **Access Administrator** role and the destination's metadata and modify permissions. Creating hierarchy also requires management rights. Administrators do not automatically receive content access. The import endpoint enforces these requirements; normal content editors retain manual creation rights. Choose **Administration → Import → Import passwords** or **Resource actions → Import passwords** on a writable resource. A managed group with the required permissions also offers import. When you start from a resource or group, Valvra rechecks the destination and shows the preselected path before file selection. If the destination is unavailable, check **Permissions** on the resource or **Group actions → Permissions** on the group.
+
+Import supports UTF-8 CSV/TSV with a header row, at most 2 MiB, 64 columns and 1,000 entries. Comma, semicolon and tab separators are detected automatically or can be selected. Quoted delimiters, escaped quotes and multiline fields are supported. Other file encodings must be converted before import.
 
 ## Map and preview
 

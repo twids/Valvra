@@ -37,6 +37,18 @@ The command removes a prepared checkpoint only if the database's exact hash stil
 
 If the service overrides `VALVRA_CONFIG_DIR`, include that actual protected configuration directory and its checkpoint in the coordinated backup, file-preservation and recovery steps wherever this guide refers to `App_Data`.
 
+### Update to 1.4.3
+
+From 1.4.0, 1.4.1 or 1.4.2, use `Valvra-1.4.3-win-x64.zip` and the [in-place upgrade checklist](#in-place-upgrade-checklist). Choose the unchanged schema path. From 1.3.0, apply the [AccessExclusions vault migration](GLOBAL-ROLES-UPGRADE.md) before starting 1.4.3. The audit schema is unchanged.
+
+Before the maintenance window, check these requirements.
+
+- For [PostgreSQL](DATABASES.md#connection-model), confirm that every configured host has a trusted certificate matching its name. Verify the authentication method for each service login. Valvra enforces these connection checks on existing installations at startup.
+- Check [audit database permissions](AUDIT.md#one-service-account-two-databases), including roles the service can assume and any separate audit reader.
+- Update external [audit export clients](AUDIT.md#filter-by-resource-and-resource-group) to obtain the antiforgery cookie and token from `GET /api/session` and send the cookie and `X-CSRF-TOKEN` header with the export request. The web interface handles this automatically. API request bodies are limited to 2 MiB.
+
+After the upgrade, verify version 1.4.3 in the footer and review **Administration → Certificates & security**. Use synthetic records to confirm that the resource list, permission summary, audit refresh and page export work as expected.
+
 ### Update to 1.4.2
 
 From 1.4.0 or 1.4.1, use `Valvra-1.4.2-win-x64.zip` and the [in-place upgrade checklist](#in-place-upgrade-checklist). Choose the unchanged schema path in the upgrade guide. Neither database needs a migration or data conversion.
@@ -80,7 +92,7 @@ This procedure updates an existing Windows/IIS installation on the **same Window
 3. Download the target release ZIP and its `SHA256SUMS.txt`. In PowerShell, calculate the ZIP's hash, for example:
 
    ```powershell
-   Get-FileHash -LiteralPath 'C:\Temp\Valvra-1.4.2-win-x64.zip' -Algorithm SHA256
+   Get-FileHash -LiteralPath 'C:\Temp\Valvra-1.4.3-win-x64.zip' -Algorithm SHA256
    ```
 
    Compare the complete hash with the entry for that ZIP in `SHA256SUMS.txt`. Stop if they differ.
@@ -106,7 +118,7 @@ This procedure updates an existing Windows/IIS installation on the **same Window
 2. **Exclude the existing `App_Data` directory and all its contents from replacement or deletion.** This preserves `installation.bin`, `Integrity/checkpoint.bin`, the installation ID and protected settings. Keep the existing certificates in `LocalMachine/My` and their private-key permissions.
 3. Treat configuration files separately: compare the package's `appsettings*.json` and `web.config` with the saved installed copies before replacing them. Retain local values, including `AllowedHosts`, and any IIS customizations; merge new release defaults where needed. Use the target release's application hosting configuration while retaining the site's authentication and protection settings. Do not blindly overwrite local configuration with package defaults.
 4. Keep the same application pool, service identity, HTTPS binding, Windows Authentication and Extended Protection settings. Check that the service identity can still read the application files and modify `App_Data`, and retain the IIS rule that blocks HTTP access to `App_Data`.
-5. For updates with unchanged schemas, including 1.4.0 or 1.4.1 to 1.4.2, **do not run database migrations or schema installation**. For 1.3.0 to 1.4.x, complete the [vault migration procedure](GLOBAL-ROLES-UPGRADE.md) before restarting. Runtime startup never applies migrations automatically. See [databases](DATABASES.md#migrations-from-source).
+5. For updates with unchanged schemas, including 1.4.0, 1.4.1 or 1.4.2 to 1.4.3, **do not run database migrations or schema installation**. For 1.3.0 to 1.4.x, complete the [vault migration procedure](GLOBAL-ROLES-UPGRADE.md) before restarting. Runtime startup never applies migrations automatically. See [databases](DATABASES.md#migrations-from-source).
 
 #### 4. Restart and verify before reopening access
 
@@ -148,6 +160,8 @@ C:\inetpub\Valvra\Valvra.Web.exe --initialize-setup
 ```
 
 Open `/setup`, choose **Change existing configuration**, enter the new one-time code and fill in the settings. The wizard does not return previous passwords or private configuration to the browser. Restart the application pool after saving. Reconfiguration replaces the saved configuration; therefore, retain existing settings and previous key identifiers in protected operator documentation.
+
+Reconfiguration requires the existing checkpoint for the same installation. If it is missing or belongs to another installation, follow [the recovery procedure](#restoring-the-same-protected-installation). Setup removes its draft and one-time code before activating the protected file. If activation fails, check which configuration and checkpoint are present and correct any file access problem. If the code was consumed, issue a fresh code on the server. Resume an interrupted first installation as the original installer.
 
 ## Certificate rotation
 

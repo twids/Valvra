@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Negotiate;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Valvra.Core;
 using Valvra.Infrastructure.Auditing;
@@ -76,7 +77,10 @@ try
     builder.Services.AddAntiforgery(options =>
     {
         options.HeaderName = "X-CSRF-TOKEN";
+        options.SuppressReadingTokenFromFormBody = true;
         options.Cookie.Name = "__Host-Valvra-CSRF";
+        options.Cookie.Path = "/";
+        options.Cookie.HttpOnly = true;
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
         options.Cookie.SameSite = SameSiteMode.Strict;
     });
@@ -151,12 +155,45 @@ try
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["X-Frame-Options"] = "DENY";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
-        context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+        context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+        context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+        context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
         context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
         if (!context.Request.IsHttps) { context.Response.StatusCode = 400; return; }
         context.Response.Headers["Strict-Transport-Security"] = "max-age=31536000";
+        if (context.Request.Path.StartsWithSegments("/api"))
+        {
+            // Windows SSO travels with browser requests. Other sites and sibling
+            // origins do not need API access, including GETs that issue tokens.
+            if (context.Request.Headers.TryGetValue("Sec-Fetch-Site", out var site)
+                && site.ToString() is not ("same-origin" or "none"))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            // The import batch is the largest supported request. Also cap
+            // streamed requests before token validation or JSON model binding.
+            const long limit = 2 * 1024 * 1024;
+            if (context.Request.ContentLength > limit)
+            {
+                context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                return;
+            }
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size
+                && (size.MaxRequestBodySize is null || size.MaxRequestBodySize > limit))
+                size.MaxRequestBodySize = limit;
+        }
         try { await next(context); }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge && !context.Response.HasStarted)
+        {
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+        }
+        catch (AntiforgeryValidationException) when (!context.Response.HasStarted)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = app.Services.GetRequiredService<UiText>().Get("Ogiltig säkerhetstoken. Ladda om sidan.") });
+        }
         catch (Exception ex)
         {
             if (app.Environment.IsEnvironment("Testing") && ex is not (AccessDeniedException or VaultValidationException or VaultConflictException or VaultUnavailableException or DbUpdateConcurrencyException or CryptographicException)) throw;
@@ -192,11 +229,7 @@ try
     {
         if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method)
             && !HttpMethods.IsOptions(context.Request.Method))
-        {
-            try { await context.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(context); }
-            catch (AntiforgeryValidationException)
-            { context.Response.StatusCode = 400; await context.Response.WriteAsJsonAsync(new { error = app.Services.GetRequiredService<UiText>().Get("Ogiltig säkerhetstoken. Ladda om sidan.") }); return; }
-        }
+            await context.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(context);
         await next(context);
     });
     app.MapRazorPages();
