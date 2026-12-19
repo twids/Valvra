@@ -199,6 +199,7 @@ td { padding: 10px 16px; }
     color: var(--green);
 }
 .license-count { margin: 0; font-size: .875rem; color: var(--muted); }
+.license-product > strong { display: block; }
 .license-product .hint { margin-block: 4px; }
 .license-product .button {
     justify-content: flex-start;

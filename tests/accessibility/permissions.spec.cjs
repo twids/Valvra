@@ -211,6 +211,10 @@ test('changing an existing temporary grant to indefinite access requires an expl
     let written;
     await page.route('**/api/access/1/*', async route => {
         const response = await route.fetch(), data = await response.json();
+        // Other journeys grant access to more users on this same preview resource.
+        const targetId = new URL(route.request().url()).pathname.split('/').pop();
+        data.grants = data.grants.filter(grant => grant.targetId === targetId && grant.subjectId === 'user');
+        expect(data.grants).toHaveLength(1);
         Object.assign(data.grants[0],{permissions:3,startsAt:'2026-01-01T10:00:00Z',expiresAt:'2030-01-01T10:00:00Z'});
         await route.fulfill({response,json:data});
     });
@@ -221,7 +225,7 @@ test('changing an existing temporary grant to indefinite access requires an expl
     await page.goto('/resources');
     await page.getByRole('link',{name:'Open resource · Databasplattform'}).click();
     await page.getByRole('button',{name:'Permissions',exact:true}).click();
-    await page.getByRole('button',{name:/^Edit access ·/}).first().click();
+    await page.getByRole('button',{name:/^Edit access ·/}).click();
     await page.getByLabel('Validity',{exact:true}).selectOption('permanent');
     const level = page.getByLabel('Permission level',{exact:true});
     await expect(level).toHaveValue('');

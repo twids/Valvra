@@ -27,6 +27,10 @@ test('switching a scheduled modify-only grant to temporary read and back preserv
     const writes = [];
     await page.route('**/api/access/1/*', async route => {
         const response = await route.fetch(), data = await response.json();
+        // Other journeys grant access to more users on this same preview resource.
+        const targetId = new URL(route.request().url()).pathname.split('/').pop();
+        data.grants = data.grants.filter(grant => grant.targetId === targetId && grant.subjectId === 'user');
+        expect(data.grants).toHaveLength(1);
         Object.assign(data.grants[0], original);
         await route.fulfill({response,json:data});
     });
@@ -36,7 +40,7 @@ test('switching a scheduled modify-only grant to temporary read and back preserv
     });
     await resource(page);
     await page.getByRole('button',{name:'Permissions',exact:true}).click();
-    await page.getByRole('button',{name:/^Edit access ·/}).first().click();
+    await page.getByRole('button',{name:/^Edit access ·/}).click();
     const validity = page.getByLabel('Validity',{exact:true});
     await validity.selectOption('temporary');
     await validity.selectOption('scheduled');

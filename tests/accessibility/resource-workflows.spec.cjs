@@ -55,6 +55,12 @@ test('saving from a search result selects the new account by ID and only retries
 
 test('license overview searches displayed groups and returns to the originating filters after My accounts', async ({page}) => {
     await page.goto('/resources');
+    // Use the three seeded licenses, independent of other journeys that create licenses.
+    await page.route('**/api/licenses/overview?*',async route => {
+        const response = await route.fetch(), data = await response.json();
+        data.items = data.items.filter(item => item.product === 'Exempellicens');
+        await route.fulfill({response,json:data});
+    });
     await button(page,'Mina konton').click();
     await expect(page.getByRole('heading',{level:1,name:'Mina konton'})).toBeVisible();
     await link(page,'Licensöversikt').click();
@@ -115,7 +121,7 @@ test('adding a license from a filtered overview shows the saved ID and preserves
         return route.fulfill({json:{id:saved.id}});
     });
     await page.route('**/api/resources/*/licenses', route => route.fulfill({json:[
-        {...saved,id:'previous',vendor:'Old supplier'}, {...saved,vendor:'New supplier'}
+        {...saved,id:'previous',vendor:'Old supplier'}, saved
     ]}));
     await page.goto('/licenses');
     const search = label(page,'Sök licenser');
@@ -129,7 +135,12 @@ test('adding a license from a filtered overview shows the saved ID and preserves
     await label(modal,'Licensnyckel (obligatoriskt)').fill('synthetic-only');
     await button(modal,'Lägg till licens').click();
     await expect(page.locator('.license-product')).toHaveCount(1);
-    await expect(page.locator('.license-product')).toContainText('New supplier');
+    const product = page.locator('.license-product');
+    await expect(product).not.toContainText('Old supplier');
+    await expect(product.locator('strong')).toHaveText('Office');
+    const title = await product.locator('strong').boundingBox();
+    const path = await product.getByRole('link').boundingBox();
+    expect(path.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
     await expect(page.locator('#notice')).toContainText('”Office” har sparats i IT och infrastruktur / Windows-servrar.');
     await button(page,'Tillbaka till filtrerade licenser').click();
     await expect(search).toHaveValue('Exempel');
@@ -177,7 +188,7 @@ for (const administrator of [true,false]) test('mobile copy and reveal controls 
     await page.setViewportSize({width:390,height:844});
     await page.goto('/resources/' + resource.id);
     const controls = ['Kopiera','Visa'].map(action => button(page,action + ' · Administratörskonto'));
-    await expect(page.locator('.license-product')).toBeVisible();
+    await expect(page.locator('.license-product').filter({hasText:'Exempellicens'})).toBeVisible();
     for (const control of controls) {
         await expect(control).toBeInViewport({ratio:1});
         expect((await control.boundingBox()).height).toBeGreaterThanOrEqual(44);
