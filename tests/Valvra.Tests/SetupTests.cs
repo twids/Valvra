@@ -2,7 +2,10 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Valvra.Infrastructure.Auditing;
 using Valvra.Infrastructure.Configuration;
+using Valvra.Infrastructure.Security;
 using Valvra.Core;
 using Valvra.Web.Setup;
 using Xunit;
@@ -11,6 +14,107 @@ namespace Valvra.Tests;
 
 public sealed class SetupTests
 {
+    [Fact]
+    public void ConfigurationStreamClearsItsPlaintextOnDisposal()
+    {
+        var buffer = "temporary test data"u8.ToArray();
+        using (var stream = new SettingsStream(buffer))
+        {
+            Assert.False(stream.CanWrite);
+            Assert.Equal((int)'t', stream.ReadByte());
+        }
+        Assert.All(buffer, value => Assert.Equal(0, value));
+    }
+
+    [RequiresWindows]
+    public async Task SetupDistinguishesNewInterruptedAndInstalledVaultsAndRejectsMismatchedFiles()
+    {
+        var directory = Directory.CreateTempSubdirectory("valvra-state-");
+        try
+        {
+            var store = new SetupConfigurationStore(directory.FullName);
+            store.Initialize();
+            var first = await store.GetSetupStateAsync(default);
+            Assert.Null(first.CheckpointDirectory);
+            Assert.Null(first.SettingsRevision);
+
+            var checkpoints = new FileIntegrityCheckpointStore(store.IntegrityDirectory);
+            using var signer = new TestIntegritySigner();
+            await using var lease = await checkpoints.AcquireAsync(default);
+            await checkpoints.WriteAsync(new(signer.Sign(first.InstallationId, 0, new string('a', 64))), default);
+            var interrupted = await store.GetSetupStateAsync(default);
+            Assert.Equal(first.InstallationId, interrupted.InstallationId);
+            Assert.Equal(store.IntegrityDirectory, interrupted.CheckpointDirectory);
+            Assert.Null(interrupted.SettingsRevision);
+
+            store.Save(new() { Integrity = new() { InstallationId = first.InstallationId } });
+            store.Initialize();
+            var installed = await store.GetSetupStateAsync(default);
+            Assert.Equal(interrupted with { SettingsRevision = 1 }, installed);
+            await checkpoints.WriteAsync(new(signer.Sign(Guid.NewGuid(), 0, new string('a', 64))), default);
+            await Assert.ThrowsAsync<VaultUnavailableException>(() => store.GetSetupStateAsync(default));
+            File.Delete(Path.Combine(directory.FullName, "installation.bin"));
+            await Assert.ThrowsAsync<VaultUnavailableException>(() => store.GetSetupStateAsync(default));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [RequiresWindows]
+    public async Task PublicationRequiresTheCurrentCodeCheckpointAndRevisionAcrossStoreInstances()
+    {
+        var directory = Directory.CreateTempSubdirectory("valvra-publication-");
+        try
+        {
+            var store = new SetupConfigurationStore(directory.FullName);
+            var issuer = new SetupConfigurationStore(directory.FullName);
+            var code = issuer.Initialize();
+            var state = await store.GetSetupStateAsync(default);
+            var settings = new InstallationSettings { Integrity = new() { InstallationId = state.InstallationId } };
+            await Assert.ThrowsAsync<VaultConflictException>(() => store.CompleteSetupAsync(settings, state, code, default));
+            Assert.True(issuer.ValidateToken(code));
+
+            var checkpoints = new FileIntegrityCheckpointStore(store.IntegrityDirectory);
+            using var signer = new TestIntegritySigner();
+            await using (var lease = await checkpoints.AcquireAsync(default))
+                await checkpoints.WriteAsync(new(signer.Sign(state.InstallationId, 0, new string('a', 64))), default);
+            var replacement = issuer.Initialize();
+            await Assert.ThrowsAsync<AccessDeniedException>(() => store.CompleteSetupAsync(settings, state, code, default));
+            Assert.True(issuer.ValidateToken(replacement));
+            Assert.False(store.HasSettings);
+            await store.CompleteSetupAsync(settings, state, replacement, default);
+            Assert.False(issuer.CanConfigure);
+            await Assert.ThrowsAsync<AccessDeniedException>(() => store.CompleteSetupAsync(settings, state, replacement, default));
+
+            var fresh = issuer.Initialize();
+            await Assert.ThrowsAsync<VaultConflictException>(() => store.CompleteSetupAsync(settings, state, fresh, default));
+            Assert.True(issuer.ValidateToken(fresh));
+            Assert.Equal(1, store.ReadSettings()!.SettingsRevision);
+            using (File.Open(Path.Combine(directory.FullName, "setup.lock"), FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.ThrowsAny<IOException>(() => issuer.Initialize());
+            Assert.True(issuer.ValidateToken(fresh));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [RequiresWindows]
+    public void CleanupFailureCannotPublishSettingsWithALiveSetupCode()
+    {
+        var directory = Directory.CreateTempSubdirectory("valvra-code-");
+        try
+        {
+            var store = new SetupConfigurationStore(directory.FullName);
+            var code = store.Initialize();
+            using (File.Open(Path.Combine(directory.FullName, "setup-token.sha256"), FileMode.Open, FileAccess.Read, FileShare.Read))
+                Assert.ThrowsAny<IOException>(() => store.Save(new()));
+            Assert.False(store.HasSettings);
+            Assert.True(store.ValidateToken(code));
+            Assert.Empty(directory.GetFiles("*.new"));
+            store.Save(new());
+            Assert.False(store.ValidateToken(code));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public void DraftsKeepIncompleteSettingsButExcludeAllPasswordsAndCodes()
     {
@@ -89,6 +193,45 @@ public sealed class SetupTests
         request.AuditReader = new() { Server = "sql.example.test", Database = readerDatabase };
         using var stream = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(SetupValidator.Build(request)));
         Assert.Throws<InvalidOperationException>(() => ValvraRegistration.ValidateProduction(new ConfigurationBuilder().AddJsonStream(stream).Build()));
+    }
+
+    [Fact]
+    public void SeparateReaderDropsUnusedWindowsCredentials()
+    {
+        var request = SharedRequest();
+        request.UseSeparateAuditReader = true;
+        request.AuditReader = new() { Server = request.AuditWriter.Server, Database = request.AuditWriter.Database,
+            Authentication = "Password", Username = "reader", Password = "synthetic" };
+        request.AuditReaderWindowsCredentials = new() { Username = "unused", Password = "never-store-this" };
+        var settings = SetupValidator.Build(request);
+        Assert.Null(settings.AuditDatabase.ReaderWindowsCredentials);
+        Assert.DoesNotContain("never-store-this", JsonSerializer.Serialize(settings));
+        request.AuditReader.Authentication = "Windows";
+        Assert.Equal("unused", SetupValidator.Build(request).AuditDatabase.ReaderWindowsCredentials!.Username);
+        request.AuditReaderWindowsCredentials.Username = "";
+        Assert.Null(SetupValidator.Build(request).AuditDatabase.ReaderWindowsCredentials);
+    }
+
+    [Theory]
+    [InlineData("SqlServer")]
+    [InlineData("PostgreSql")]
+    public void ProvisioningRequiresTheSelectedDatabaseAndTransportAndDoesNotPool(string provider)
+    {
+        var runtime = new DatabaseSetupInput { Provider = provider, Server = "db.example.test", Database = "Vault" };
+        var admin = new DatabaseSetupInput { Provider = provider, Server = runtime.Server, Database = runtime.Database,
+            Authentication = "Password", Username = "installer", Password = "temporary" };
+        var connection = SetupValidator.ProvisioningConnection(runtime, admin);
+        Assert.False(provider == "SqlServer"
+            ? new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection).Pooling
+            : new Npgsql.NpgsqlConnectionStringBuilder(connection).Pooling);
+        admin.Database = "Other";
+        Assert.Throws<VaultValidationException>(() => SetupValidator.ProvisioningConnection(runtime, admin));
+        admin.Database = runtime.Database;
+        if (provider == "PostgreSql") admin.Port++;
+        else admin.TrustServerCertificate = true;
+        Assert.Throws<VaultValidationException>(() => SetupValidator.ProvisioningConnection(runtime, admin));
+        admin.Password = "";
+        Assert.Throws<VaultValidationException>(() => SetupValidator.Connection(admin));
     }
 
     [Fact]
@@ -212,10 +355,61 @@ public sealed class SetupTests
         var input = new DatabaseSetupInput { Provider = "PostgreSql", Server = "db.example.test", Database = "Valvra", ConnectTimeoutSeconds = 30 };
         var connection = new Npgsql.NpgsqlConnectionStringBuilder(SetupValidator.Connection(input));
         Assert.Equal(Npgsql.SslMode.VerifyFull, connection.SslMode); Assert.Equal(30, connection.Timeout);
+        Assert.Equal(Npgsql.GssEncryptionMode.Disable, connection.GssEncryptionMode);
+        Assert.Equal("GSS,SSPI", connection.RequireAuth);
+        Assert.Equal("public", connection.SearchPath);
+        input.Authentication = "Password"; input.Username = "vault"; input.Password = "synthetic";
+        var password = new Npgsql.NpgsqlConnectionStringBuilder(SetupValidator.Connection(input));
+        Assert.Equal("Password,MD5,ScramSHA256", password.RequireAuth);
         input.TrustServerCertificate = true;
         Assert.Throws<VaultValidationException>(() => SetupValidator.Connection(input));
         input.TrustServerCertificate = false; input.MultiSubnetFailover = true;
         Assert.Throws<VaultValidationException>(() => SetupValidator.Connection(input));
+    }
+
+    [Fact]
+    public void PostgresRequiresNetworkHostsAndCannotFallBackToUnauthenticatedAccess()
+    {
+        var input = new DatabaseSetupInput { Provider = "PostgreSql", Server = "primary.example.test,standby.example.test", Database = "Vault" };
+        var connection = new Npgsql.NpgsqlConnectionStringBuilder(SetupValidator.Connection(input));
+        Assert.Equal(input.Server, connection.Host);
+        foreach (var host in new[] { "/tmp", "db.example.test,/tmp", "db.example.test,", "@socket" })
+        {
+            input.Server = host;
+            Assert.Throws<VaultValidationException>(() => SetupValidator.Connection(input));
+        }
+        foreach (var auth in new[] { "None", "SSPI,None", "Password" })
+        {
+            connection.RequireAuth = auth;
+            Assert.Throws<InvalidOperationException>(() => ValvraRegistration.PostgreSqlConnection(connection));
+        }
+        connection.RequireAuth = "GSS";
+        connection.SslMode = Npgsql.SslMode.Require;
+        Assert.Throws<InvalidOperationException>(() => ValvraRegistration.PostgreSqlConnection(connection));
+    }
+
+    [Fact]
+    public void ExistingPostgresConnectionsUseTheSameTlsAndAuthenticationPolicyAsSetup()
+    {
+        const string connection = "Host=db.example.test;SSL Mode=VerifyFull;Username=service;Database=";
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["VaultDatabase:Provider"] = "PostgreSql", ["VaultDatabase:ConnectionString"] = connection + "Vault",
+            ["AuditDatabase:Provider"] = "PostgreSql", ["AuditDatabase:WriterConnectionString"] = connection + "Audit;Password=synthetic",
+            ["AuditDatabase:ReaderConnectionString"] = connection + "Audit;Password=synthetic;Require Auth=ScramSHA256"
+        }).Build();
+        using var services = new ServiceCollection().AddValvra(config).BuildServiceProvider();
+        var vault = services.GetRequiredService<VaultDatabaseOptions>();
+        var audit = services.GetRequiredService<AuditDatabaseOptions>();
+        foreach (var (value, auth) in new[] { (vault.ConnectionString, "GSS,SSPI"),
+            (audit.WriterConnectionString, "Password,MD5,ScramSHA256"), (audit.ReaderConnectionString, "ScramSHA256") })
+        {
+            var builder = new Npgsql.NpgsqlConnectionStringBuilder(value);
+            Assert.Equal(Npgsql.SslMode.VerifyFull, builder.SslMode);
+            Assert.Equal(Npgsql.GssEncryptionMode.Disable, builder.GssEncryptionMode);
+            Assert.Equal("public", builder.SearchPath);
+            Assert.Equal(auth, builder.RequireAuth);
+        }
     }
 
     [Fact]

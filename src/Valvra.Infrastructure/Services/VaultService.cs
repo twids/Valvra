@@ -163,8 +163,12 @@ public sealed partial class VaultOperations(VaultDbContext db, AccessService acc
         }, ct, scopeHint: new(ResourceId: resourceId));
     }
 
-    public async Task UpdateSecretAsync(Actor actor, Guid id, string title, SecretPayload? payload,
-        string? ldapProfileId, long revision, string correlation, CancellationToken ct, SecretChange secretChange = SecretChange.Replace)
+    public Task UpdateSecretAsync(Actor actor, Guid id, string title, SecretPayload? payload,
+        string? ldapProfileId, long revision, string correlation, CancellationToken ct, SecretChange secretChange = SecretChange.Replace) =>
+        UpdateSecretCoreAsync(actor, id, title, payload, ldapProfileId, revision, correlation, ct, secretChange, VaultPermission.Modify);
+
+    private async Task UpdateSecretCoreAsync(Actor actor, Guid id, string title, SecretPayload? payload,
+        string? ldapProfileId, long revision, string correlation, CancellationToken ct, SecretChange secretChange, VaultPermission required)
     {
         Name(title);
         if (secretChange is not (SecretChange.Preserve or SecretChange.Replace)
@@ -172,10 +176,10 @@ public sealed partial class VaultOperations(VaultDbContext db, AccessService acc
             throw new VaultValidationException("Välj att bevara eller ersätta alla hemliga fält.");
         if(payload is not null) ValidatePayload(payload);
         var entry = await EntryAsync(id, ct);
-        await access.RequireAsync(actor, TargetKind.Resource, entry.ResourceId, VaultPermission.Modify, ct);
+        await access.RequireAsync(actor, TargetKind.Resource, entry.ResourceId, required, ct);
         await audit.MutationAsync(actor, "Secret.Update", id, correlation, async token =>
         {
-            await RequireFreshAsync(actor, TargetKind.Resource, entry.ResourceId, VaultPermission.Modify, token);
+            await RequireFreshAsync(actor, TargetKind.Resource, entry.ResourceId, required, token);
             Revision(entry.Revision, revision);
             entry.Revision++; entry.Title = title.Trim(); entry.LdapProfileId = ldapProfileId;
             if(secretChange==SecretChange.Replace){entry.CurrentVersion++;
@@ -233,10 +237,11 @@ public sealed partial class VaultOperations(VaultDbContext db, AccessService acc
     public async Task RestoreVersionAsync(Actor actor, Guid id, int version, long revision, string correlation, CancellationToken ct)
     {
         var entry = await EntryAsync(id, ct);
-        await access.RequireAsync(actor, TargetKind.Resource, entry.ResourceId, VaultPermission.Modify, ct);
-        await access.RequireAsync(actor, TargetKind.Resource, entry.ResourceId, VaultPermission.ReadSecret, ct);
+        const VaultPermission required = VaultPermission.Modify | VaultPermission.ReadSecret;
+        await access.RequireAsync(actor, TargetKind.Resource, entry.ResourceId, required, ct);
         var payload = await RevealSecretAsync(actor, id, version, "Secret.RestoreRead", correlation, ct);
-        await UpdateSecretAsync(actor, id, entry.Title, payload, entry.LdapProfileId, revision, correlation, ct);
+        // Reading a version and committing its restoration are separate authorization decisions.
+        await UpdateSecretCoreAsync(actor, id, entry.Title, payload, entry.LdapProfileId, revision, correlation, ct, SecretChange.Replace, required);
     }
 
     public async Task SetDeletedAsync(Actor actor, Guid id, bool deleted, long revision, string correlation, CancellationToken ct)
@@ -305,6 +310,12 @@ public sealed partial class VaultOperations(VaultDbContext db, AccessService acc
         {
             await RequireFreshAsync(actor, grant.TargetKind, grant.TargetId, VaultPermission.ManageAccess, token);
             Revision(grant.Revision, revision);
+            // Extending an existing grant is a new access decision. Reductions
+            // must remain possible when a recipient has left the directory.
+            if ((permissions & ~grant.Permissions) != 0
+                || grant.StartsAt is { } start && (startsAt is null || startsAt < start)
+                || grant.ExpiresAt is { } end && (expiresAt is null || expiresAt > end))
+                await ValidateSubjectAsync(grant.Provider, grant.SubjectId, grant.SubjectKind, token);
             grant.Permissions=permissions; grant.StartsAt=startsAt; grant.ExpiresAt=expiresAt; grant.Revision++;
             return true;
         }, ct, JsonSerializer.Serialize(new { grant.Id, grant.Provider, grant.SubjectId, grant.SubjectKind, grant.TargetKind,
@@ -427,9 +438,15 @@ public sealed partial class VaultOperations(VaultDbContext db, AccessService acc
         return new(rows.Take(200).ToArray(),rows.Count>200);
     }
 
-    public async Task<Guid> SaveLicenseAsync(Actor actor, Guid? id, Guid resourceId, string product, string vendor,
+    public Task<Guid> SaveLicenseAsync(Actor actor, Guid? id, Guid resourceId, string product, string vendor,
         string purchaseReference, int seats, DateTimeOffset? expiresAt, LicensePayload? payload, long revision, string correlation, CancellationToken ct,
-        SecretChange secretChange = SecretChange.Replace)
+        SecretChange secretChange = SecretChange.Replace) =>
+        SaveLicenseCoreAsync(actor, id, resourceId, product, vendor, purchaseReference, seats, expiresAt,
+            payload, revision, correlation, ct, secretChange, VaultPermission.Modify);
+
+    private async Task<Guid> SaveLicenseCoreAsync(Actor actor, Guid? id, Guid resourceId, string product, string vendor,
+        string purchaseReference, int seats, DateTimeOffset? expiresAt, LicensePayload? payload, long revision, string correlation, CancellationToken ct,
+        SecretChange secretChange, VaultPermission required)
     {
         Name(product); Length(vendor, 512); Length(purchaseReference, 512);
         if (!Enum.IsDefined(secretChange) || secretChange == SecretChange.Replace && payload is null
@@ -441,18 +458,18 @@ public sealed partial class VaultOperations(VaultDbContext db, AccessService acc
             if (string.IsNullOrWhiteSpace(payload.LicenseKey)) throw new VaultValidationException("Tom nyckel kräver uttrycklig tömning.");
         }
         if (seats < 1 || seats > 1000000) throw new VaultValidationException("Antal platser måste vara 1–1 000 000.");
-        SoftwareLicense license;
-        if (id is { } existing)
+        var license = id is { } existing
+            ? await db.Licenses.SingleOrDefaultAsync(x => x.Id == existing && !x.Deleted, ct) ?? throw new AccessDeniedException()
+            : new SoftwareLicense { Id = Guid.NewGuid(), ResourceId = resourceId };
+        await access.RequireLicenseAsync(actor, license.ResourceId, required, ct);
+        if (id is not null)
         {
-            license = await db.Licenses.SingleOrDefaultAsync(x => x.Id == existing && !x.Deleted, ct) ?? throw new AccessDeniedException();
             if (resourceId != license.ResourceId) throw new VaultValidationException("Resurstillhörighet kan inte ändras här.");
             Revision(license.Revision, revision);
         }
-        else license = new SoftwareLicense { Id = Guid.NewGuid(), ResourceId = resourceId };
-        await access.RequireLicenseAsync(actor, resourceId, VaultPermission.Modify, ct);
         return await audit.MutationAsync(actor, id is null ? "License.Create" : "License.Update", license.Id, correlation, async token =>
         {
-            await RequireLicenseFreshAsync(actor, resourceId, VaultPermission.Modify, token);
+            await RequireLicenseFreshAsync(actor, license.ResourceId, required, token);
             var assigned = await db.Assignments.Where(x => x.LicenseId == license.Id).SumAsync(x => (int?)x.Seats, token) ?? 0;
             if (seats < assigned) throw new VaultValidationException("Antal platser understiger befintliga tilldelningar.");
             if (id is null) db.Licenses.Add(license);
@@ -495,12 +512,13 @@ public sealed partial class VaultOperations(VaultDbContext db, AccessService acc
     public async Task RestoreLicenseVersionAsync(Actor actor, Guid id, int version, long revision, string correlation, CancellationToken ct)
     {
         var license = await db.Licenses.SingleOrDefaultAsync(x => x.Id == id && !x.Deleted, ct) ?? throw new AccessDeniedException();
-        await access.RequireLicenseAsync(actor, license.ResourceId, VaultPermission.ReadSecret | VaultPermission.Modify, ct);
+        const VaultPermission required = VaultPermission.ReadSecret | VaultPermission.Modify;
+        await access.RequireLicenseAsync(actor, license.ResourceId, required, ct);
         var payload = await RevealLicenseAsync(actor, id, correlation, ct, version);
         // Restore is an explicit operation; clearing a historic empty version is deliberate.
         var change = string.IsNullOrWhiteSpace(payload.LicenseKey) ? SecretChange.Clear : SecretChange.Replace;
-        await SaveLicenseAsync(actor, id, license.ResourceId, license.Product, license.Vendor, license.PurchaseReference,
-            license.Seats, license.ExpiresAt, change == SecretChange.Clear ? null : payload, revision, correlation, ct, change);
+        await SaveLicenseCoreAsync(actor, id, license.ResourceId, license.Product, license.Vendor, license.PurchaseReference,
+            license.Seats, license.ExpiresAt, change == SecretChange.Clear ? null : payload, revision, correlation, ct, change, required);
     }
 
     public async Task<IReadOnlyList<DirectorySubject>> LicensePeopleAsync(Actor actor,Guid licenseId,string query,CancellationToken ct)

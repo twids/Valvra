@@ -149,6 +149,8 @@ C:\inetpub\Valvra\Valvra.Web.exe --initialize-setup
 
 Open `/setup`, choose **Change existing configuration**, enter the new one-time code and fill in the settings. The wizard does not return previous passwords or private configuration to the browser. Restart the application pool after saving. Reconfiguration replaces the saved configuration; therefore, retain existing settings and previous key identifiers in protected operator documentation.
 
+Reconfiguration requires the existing checkpoint for the same installation. If it is missing or belongs to another installation, follow [the recovery procedure](#restoring-the-same-protected-installation). Setup removes its draft and one-time code before activating the protected file. If activation fails, check which configuration and checkpoint are present and correct any file access problem. If the code was consumed, issue a fresh code on the server. Resume an interrupted first installation as the original installer.
+
 ## Certificate rotation
 
 Keep older encryption certificates until all data keys have been rewrapped and the backup recovery period has elapsed. Older public audit certificates are needed as long as older audit records must be verified. Older integrity certificates are needed for the current and backed-up checkpoint. TLS certificate rotation is separate from these three certificates.

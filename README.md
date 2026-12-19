@@ -73,9 +73,11 @@ Open `https://valvra.example.se/setup` from a domain-joined client with Windows 
 2. Enter the vault and audit databases. Choose **Windows / Integrated Security** for both when using MSSQL. The same service account is used for audit reads and inserts; leave **Use a separate audit reader** unchecked for dMSA/gMSA without additional account passwords.
 3. Enter the LDAPS server, directory lookup base and the three certificate thumbprints. If needed, enter separate search bases for individual user accounts and security groups, and an approved LDAP test server.
 4. For a new database, choose to install schemas using **temporary installation accounts**. These accounts are not stored. Then grant the runtime accounts the documented database roles and test again without schema installation.
-5. Click **Test connections and permissions**. Once all checks pass, click **Save and finish setup**.
+5. Click **Test connections and permissions**. Once the required checks pass, click **Save and finish setup**.
 
-Use **Save draft** at any step, even with incomplete settings or failed checks. To resume after a reload or restart, enter the setup code and click **Load saved draft**. Drafts are also saved before connection tests and are encrypted on the server with Windows DPAPI. No passwords or setup codes are saved in drafts; re-enter passwords when resuming. Saving a draft does not complete installation or consume the code. Finishing setup removes the draft and still requires all checks to pass.
+The wizard shows [security warnings](docs/SETTINGS.md#security-warnings) beside affected database options and at review. You can finish with warnings without acknowledging them. A successful connection can still use a SQL Server certificate exception. Review any remaining warnings after restart under **Administration → Certificates & security**.
+
+Use **Save draft** at any step, even with incomplete settings or failed checks. To resume after a reload or restart, enter the setup code and click **Load saved draft**. Drafts are also saved before connection tests and are encrypted on the server with Windows DPAPI. No passwords or setup codes are saved in drafts; re-enter passwords when resuming. Saving a draft does not complete installation or consume the code. Finishing setup removes the draft and still requires all mandatory checks to pass.
 
 Restart the `Valvra` IIS application pool and open the website again. The one-time code has now been consumed. Configuration is stored with DPAPI encryption in `App_Data`, with NTFS permissions restricted to the service and server administrators.
 

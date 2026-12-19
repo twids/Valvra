@@ -1985,7 +1985,7 @@
             try {
                 const response = await fetch("/api/audit/export?" + query(applied), {
                     mode: "same-origin", redirect: "error", credentials: "same-origin", cache: "no-store",
-                    headers: {"Accept": "application/json", "X-Valvra-Language": i18n.language}
+                    headers: {"Accept": "application/json", "X-Valvra-Language": i18n.language, "X-CSRF-TOKEN": state.session.csrfToken}
                 });
                 if (!current()) return;
                 if (response.status === 401 || response.status === 403) { accessChanged(); return; }

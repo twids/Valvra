@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Valvra.Core;
+using Valvra.Web.Administration;
 using Valvra.Web.Localization;
 
 namespace Valvra.Web.Setup;
@@ -58,9 +59,12 @@ public static class SetupApi
             {
                 RequireToken(store, context);
                 var sid = identity.GetSubjectId(context.User) ?? throw new AccessDeniedException();
-                var result = await validator.ValidateAsync(body, sid, context.RequestAborted, await store.InstallationIdAsync(context.RequestAborted), store.HasCheckpoint ? store.IntegrityDirectory : null);
+                var state = await store.GetSetupStateAsync(context.RequestAborted);
+                var result = await validator.ValidateAsync(body, sid, context.RequestAborted, state.InstallationId, state.CheckpointDirectory);
                 var text = context.RequestServices.GetRequiredService<UiText>();
-                return Results.Ok(new { passed = result.Passed, checks = result.Checks.Select(x => Localize(x, text)) });
+                var settings = result.Settings;
+                var advisories = SecurityAdvisories.Read(settings.VaultDatabase, settings.AuditDatabase, settings.KeyProtection, settings.Integrity);
+                return Results.Ok(new { passed = result.Passed, checks = result.Checks.Select(x => Localize(x, text)), advisories });
             }
             finally { SetupLock.Release(); }
         });
@@ -72,12 +76,19 @@ public static class SetupApi
             {
                 RequireToken(store, context);
                 var sid = identity.GetSubjectId(context.User) ?? throw new AccessDeniedException();
-                var result = await validator.ValidateAsync(body, sid, context.RequestAborted, await store.InstallationIdAsync(context.RequestAborted), store.HasCheckpoint ? store.IntegrityDirectory : null);
+                var state = await store.GetSetupStateAsync(context.RequestAborted);
+                var result = await validator.ValidateAsync(body, sid, context.RequestAborted, state.InstallationId, state.CheckpointDirectory);
                 var text = context.RequestServices.GetRequiredService<UiText>();
                 if (!result.Passed) return Results.BadRequest(new { error = text.Get("Installationskontrollerna måste passera innan konfigurationen sparas."), checks = result.Checks.Select(x => Localize(x, text)) });
-                if (!store.HasCheckpoint) await validator.InitializeIntegrityAsync(result.Settings, store.IntegrityDirectory, context.RequestAborted);
-                if (!store.HasSettings) await validator.BootstrapAdministratorAsync(result.Settings, store.IntegrityDirectory, sid, context.TraceIdentifier, context.RequestAborted);
-                store.Save(result.Settings);
+                // Validation can take time. A rotated code or changed installation invalidates this attempt.
+                RequireToken(store, context);
+                if (state != await store.GetSetupStateAsync(context.RequestAborted))
+                    throw new VaultConflictException("Posten har ändrats. Ladda om före nytt försök.");
+                if (state.CheckpointDirectory is null)
+                    await validator.InitializeIntegrityAsync(result.Settings, store.IntegrityDirectory, context.RequestAborted);
+                if (state.SettingsRevision is null)
+                    await validator.BootstrapAdministratorAsync(result.Settings, store.IntegrityDirectory, sid, context.TraceIdentifier, context.RequestAborted);
+                await store.CompleteSetupAsync(result.Settings, state, context.Request.Headers["X-SETUP-TOKEN"].ToString(), context.RequestAborted);
                 return Results.Ok(new { saved = true, restartRequired = true });
             }
             finally { SetupLock.Release(); }

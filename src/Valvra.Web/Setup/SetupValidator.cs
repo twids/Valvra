@@ -60,20 +60,19 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
 {
     public async Task<IReadOnlyList<SetupCheck>> TestDatabasesAsync(SetupRequest request, CancellationToken ct)
     {
+        if (request.Vault is null || request.AuditWriter is null)
+            throw new VaultValidationException("Ogiltiga databasinställningar.");
         var checks = new List<SetupCheck>();
-        async Task Check(string name, DatabaseSetupInput? input, WindowsConnectionCredentials? credentials = null)
+        async Task Check(string name, DatabaseSetupInput? input, WindowsConnectionCredentials? credentials = null,
+            DatabaseSetupInput? runtime = null)
         {
             try
             {
                 if (input is null) throw new VaultValidationException("Installationsanslutningar krävs.");
-                var connectionString = Connection(input);
+                // Test the supplied identity with a new connection. Never keep setup logins in a pool.
+                var connectionString = runtime is null ? Connection(input, pooling: false) : ProvisioningConnection(runtime, input);
                 await WindowsCredentialRunner.RunAsync(credentials, async () =>
                 {
-                    // Do not pool connections authenticated as a temporary reader identity.
-                    if (!string.IsNullOrWhiteSpace(credentials?.Username))
-                        connectionString = input.Provider == "SqlServer"
-                            ? new SqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString
-                            : new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
                     await using var connection = Open(input.Provider, connectionString);
                     await connection.OpenAsync(ct);
                     await using var command = connection.CreateCommand();
@@ -90,7 +89,7 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
                 diagnostics?.SetupCheck(name, false, httpContext?.HttpContext?.TraceIdentifier);
                 diagnostics?.Failure("Setup.DatabaseConnection", ex, httpContext?.HttpContext?.TraceIdentifier);
                 checks.Add(new(name, false, "Kunde inte ansluta. Kontrollera server, databas, TLS och kontots åtkomst.",
-                    SetupErrorDetails.Format(ex, [request.Vault.Password, request.AuditWriter.Password, request.AuditReader.Password,
+                    SetupErrorDetails.Format(ex, [request.Vault?.Password, request.AuditWriter?.Password, request.AuditReader?.Password,
                         request.VaultProvisioning?.Password, request.AuditProvisioning?.Password,
                         request.AuditReaderWindowsCredentials?.Password,
                         httpContext?.HttpContext?.Request.Headers["X-SETUP-TOKEN"].ToString()])));
@@ -99,12 +98,11 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
         await Check("Valvdatabas", request.Vault);
         await Check("Auditdatabas (SELECT och INSERT)", request.AuditWriter);
         if (request.UseSeparateAuditReader)
-            await Check("Audit – läskoppling (endast SELECT)", request.AuditReader,
-                request.AuditReader.Authentication == "Windows" ? request.AuditReaderWindowsCredentials : null);
+            await Check("Audit – läskoppling (endast SELECT)", request.AuditReader, ReaderCredentials(request));
         if (request.ProvisionSchemas)
         {
-            await Check("Valvets installationskonto", request.VaultProvisioning);
-            await Check("Auditdatabasens installationskonto", request.AuditProvisioning);
+            await Check("Valvets installationskonto", request.VaultProvisioning, runtime: request.Vault);
+            await Check("Auditdatabasens installationskonto", request.AuditProvisioning, runtime: request.AuditWriter);
         }
         return checks;
     }
@@ -126,7 +124,7 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
                 diagnostics?.SetupCheck(name, false, httpContext?.HttpContext?.TraceIdentifier);
                 diagnostics?.Failure("Setup." + name, ex, httpContext?.HttpContext?.TraceIdentifier);
                 checks.Add(new(name, false, describeFailure?.Invoke(ex) ?? failure, SetupErrorDetails.Format(ex,
-                    [request.Vault.Password, request.AuditWriter.Password, request.AuditReader.Password,
+                    [request.Vault.Password, request.AuditWriter.Password, request.AuditReader?.Password,
                         request.VaultProvisioning?.Password, request.AuditProvisioning?.Password,
                         request.AuditReaderWindowsCredentials?.Password,
                         httpContext?.HttpContext?.Request.Headers["X-SETUP-TOKEN"].ToString()])));
@@ -134,7 +132,7 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
         }
         await Check("Konfiguration", () =>
         {
-            using var json = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(settings));
+            using var json = new SettingsStream(JsonSerializer.SerializeToUtf8Bytes(settings));
             ValvraRegistration.ValidateProduction(new ConfigurationBuilder().AddJsonStream(json).Build());
             DirectorySettings.From(settings).Validate(ProviderRegistry.BuiltIn());
             return Task.CompletedTask;
@@ -188,13 +186,8 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
             {
                 if (request.VaultProvisioning is null || request.AuditProvisioning is null)
                     throw new VaultValidationException("Installationsanslutningar krävs.");
-                var vaultProvision = Connection(request.VaultProvisioning);
-                var auditProvision = Connection(request.AuditProvisioning);
-                if (request.VaultProvisioning.Provider != request.Vault.Provider || request.VaultProvisioning.Server != request.Vault.Server
-                    || request.VaultProvisioning.Database != request.Vault.Database
-                    || request.AuditProvisioning.Provider != request.AuditWriter.Provider || request.AuditProvisioning.Server != request.AuditWriter.Server
-                    || request.AuditProvisioning.Database != request.AuditWriter.Database)
-                    throw new VaultValidationException("Installationsanslutningarna måste peka på samma databaser som runtime-anslutningarna.");
+                var vaultProvision = ProvisioningConnection(request.Vault, request.VaultProvisioning);
+                var auditProvision = ProvisioningConnection(request.AuditWriter, request.AuditProvisioning);
                 await using var db = Db(request.Vault.Provider, vaultProvision);
                 await db.Database.MigrateAsync(ct);
                 await using var connection = Open(request.AuditWriter.Provider, auditProvision);
@@ -248,17 +241,24 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
         return new(settings, checks);
     }
 
+    private static WindowsConnectionCredentials? ReaderCredentials(SetupRequest request) =>
+        request.UseSeparateAuditReader && request.AuditReader?.Authentication == "Windows"
+            && !string.IsNullOrWhiteSpace(request.AuditReaderWindowsCredentials?.Username)
+            ? request.AuditReaderWindowsCredentials : null;
+
     public static InstallationSettings Build(SetupRequest request)
     {
         var installationId = Guid.NewGuid();
         var reader = request.UseSeparateAuditReader ? request.AuditReader : request.AuditWriter;
+        if (request.Vault is null || request.AuditWriter is null || reader is null)
+            throw new VaultValidationException("Ogiltiga databasinställningar.");
         if (request.AuditWriter.Provider != reader.Provider) throw new VaultValidationException("Auditanslutningarna måste använda samma databasprovider.");
         return new InstallationSettings
         {
             AllowedHosts = request.AllowedHosts,
             VaultDatabase = new() { Provider = request.Vault.Provider, ConnectionString = Connection(request.Vault) },
             AuditDatabase = new() { InstallationId = installationId, Provider = request.AuditWriter.Provider, WriterConnectionString = Connection(request.AuditWriter),
-                ReaderConnectionString = Connection(reader), ReaderWindowsCredentials = request.UseSeparateAuditReader ? request.AuditReaderWindowsCredentials : null,
+                ReaderConnectionString = Connection(reader), ReaderWindowsCredentials = ReaderCredentials(request),
                 SigningCertificateThumbprint = request.AuditSigningThumbprint, VerificationCertificateThumbprints = request.AuditVerificationThumbprints },
             KeyProtection = request.KeyProtection, ActiveDirectory = request.ActiveDirectory, Identity = request.Identity, LdapTests = request.LdapTests,
             Integrity = new() { InstallationId = installationId, SigningCertificateThumbprint = request.IntegritySigningThumbprint, VerificationCertificateThumbprints = request.IntegrityVerificationThumbprints }
@@ -284,10 +284,23 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
         await new GlobalRoleService(db, integrity, audit, directory, TimeProvider.System).BootstrapAsync(actor, correlation, ct);
     }
 
-    public static string Connection(DatabaseSetupInput input)
+    internal static string ProvisioningConnection(DatabaseSetupInput runtime, DatabaseSetupInput input)
+    {
+        if (input.Provider != runtime.Provider || input.Server != runtime.Server || input.Database != runtime.Database
+            || input.Provider == "PostgreSql" && input.Port != runtime.Port
+            || input.TrustServerCertificate != runtime.TrustServerCertificate || input.MultiSubnetFailover != runtime.MultiSubnetFailover)
+            throw new VaultValidationException("Installationsanslutningarna måste peka på samma databaser som runtime-anslutningarna.");
+        return Connection(input, pooling: false);
+    }
+
+    public static string Connection(DatabaseSetupInput input) => Connection(input, pooling: true);
+
+    private static string Connection(DatabaseSetupInput input, bool pooling)
     {
         if (string.IsNullOrWhiteSpace(input.Server) || string.IsNullOrWhiteSpace(input.Database)
-            || input.Server.Length > 256 || input.Database.Length > 128 || input.Username.Length > 256 || input.Password.Length > 1024
+            || input.Server.Length > 256 || input.Database.Length > 128 || input.Username is null || input.Username.Length > 256
+            || input.Password is null || input.Password.Length > 1024
+            || input.Authentication == "Password" && (string.IsNullOrWhiteSpace(input.Username) || input.Password.Length == 0)
             || input.ConnectTimeoutSeconds is < 1 or > 120
             || input.Authentication is not ("Windows" or "Password")) throw new VaultValidationException("Ogiltiga databasinställningar.");
         if (input.Provider == "SqlServer")
@@ -295,19 +308,20 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
             var sql = new SqlConnectionStringBuilder { DataSource = input.Server, InitialCatalog = input.Database,
                 IntegratedSecurity = input.Authentication == "Windows", Encrypt = SqlConnectionEncryptOption.Mandatory,
                 TrustServerCertificate = input.TrustServerCertificate, MultiSubnetFailover = input.MultiSubnetFailover,
-                ConnectTimeout = input.ConnectTimeoutSeconds };
+                ConnectTimeout = input.ConnectTimeoutSeconds, Pooling = pooling };
             if (!sql.IntegratedSecurity) { sql.UserID = input.Username; sql.Password = input.Password; }
             return sql.ConnectionString;
         }
         if (input.Provider == "PostgreSql")
         {
             if (input.Port is < 1 or > 65535) throw new VaultValidationException("Ogiltig databasport.");
-            if (input.TrustServerCertificate || input.MultiSubnetFailover) throw new VaultValidationException("Ogiltiga databasinställningar.");
+            if (input.TrustServerCertificate || input.MultiSubnetFailover || !ValvraRegistration.IsPostgreSqlHost(input.Server))
+                throw new VaultValidationException("Ogiltiga databasinställningar.");
             var pg = new NpgsqlConnectionStringBuilder { Host = input.Server, Port = input.Port, Database = input.Database,
-                SslMode = SslMode.VerifyFull, Timeout = input.ConnectTimeoutSeconds };
+                SslMode = SslMode.VerifyFull, Timeout = input.ConnectTimeoutSeconds, Pooling = pooling };
             if (!string.IsNullOrWhiteSpace(input.Username)) pg.Username = input.Username;
             if (input.Authentication == "Password") pg.Password = input.Password;
-            return pg.ConnectionString;
+            return ValvraRegistration.PostgreSqlConnection(pg);
         }
         throw new VaultValidationException("Databasprovider saknar stöd.");
     }
@@ -432,14 +446,26 @@ public sealed class SetupValidator(IWebHostEnvironment environment,
                         THEN 1 ELSE 0 END
                 """
             : """
-                SELECT has_table_privilege(current_user,'public.audit_events','INSERT'), has_table_privilege(current_user,'public.audit_events','SELECT'),
-                    has_table_privilege(current_user,'public.audit_events','UPDATE'), has_table_privilege(current_user,'public.audit_events','DELETE'),
-                    has_table_privilege(current_user,'public.audit_events','TRUNCATE'),
-                    has_any_column_privilege(current_user,'public.audit_events','UPDATE')
-                        OR has_schema_privilege(current_user,'public','CREATE')
-                        OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-                            WHERE n.nspname='public' AND c.relname='audit_events' AND pg_has_role(current_user,c.relowner,'USAGE'))
-                        OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname=current_user AND (rolsuper OR rolcreaterole OR rolcreatedb))
+                SELECT pg_catalog.has_table_privilege('public.audit_events','INSERT'),
+                    pg_catalog.has_table_privilege('public.audit_events','SELECT'),
+                    pg_catalog.has_table_privilege('public.audit_events','UPDATE'),
+                    pg_catalog.has_table_privilege('public.audit_events','DELETE'),
+                    pg_catalog.has_table_privilege('public.audit_events','TRUNCATE'),
+                    EXISTS (
+                        SELECT 1 FROM pg_catalog.pg_roles r
+                        WHERE (r.rolname=current_user OR pg_catalog.pg_has_role(current_user, r.oid,
+                            CASE WHEN current_setting('server_version_num')::int >= 160000 THEN 'SET' ELSE 'MEMBER' END))
+                        AND (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole
+                            OR pg_catalog.has_table_privilege(r.oid,'public.audit_events','UPDATE,DELETE,TRUNCATE,TRIGGER')
+                            OR pg_catalog.has_any_column_privilege(r.oid,'public.audit_events','UPDATE')
+                            OR pg_catalog.has_schema_privilege(r.oid,'public','CREATE')
+                            OR pg_catalog.has_database_privilege(r.oid,current_database(),'CREATE')
+                            OR EXISTS (SELECT 1 FROM pg_catalog.pg_database d WHERE d.datname=current_database()
+                                AND pg_catalog.pg_has_role(r.oid,d.datdba,'USAGE'))
+                            OR EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname='public'
+                                AND pg_catalog.pg_has_role(r.oid,n.nspowner,'USAGE'))
+                            OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.oid='public.audit_events'::regclass
+                                AND pg_catalog.pg_has_role(r.oid,c.relowner,'USAGE'))))
                 """;
         await using var reader = await command.ExecuteReaderAsync(ct); if (!await reader.ReadAsync(ct)) throw new InvalidOperationException();
         var permissions = Enumerable.Range(0, 6).Select(i => reader.IsDBNull(i) ? (bool?)null : Convert.ToBoolean(reader.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)).ToArray();

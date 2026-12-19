@@ -3,6 +3,26 @@
     // Configuration drafts contain directory metadata only, never connection secrets.
     let draft, query = "ad", busy = false, dirty = false, draftEpoch = 0;
     const roleLabels = [[32, "Behörighetsadministratör"], [64, "Systemadministratör"], [128, "Auditläsare"], [256,"Global administratör"], [512,"Licensansvarig"]];
+    async function showAdvisories(ui, region, detailed) {
+        const {api, isCurrent, node, t, routeLink} = ui;
+        const security = window.ValvraSecurityAdvisories;
+        try {
+            const items = await api("/settings/security-advisories");
+            if (!isCurrent()) return;
+            const groups = security.group(items);
+            region.replaceChildren();
+            if (detailed) {
+                if (groups.size) security.render(region, groups, node);
+                else region.append(node("p", t("Inga varningar för de kontrollerade databasanslutningarna och aktiva certifikaten.")));
+            } else if (groups.size) {
+                region.append(node("strong", t("Säkerhetsvarningar ({count})", {count: groups.size})),
+                    routeLink(t("Visa varningar"), {view:"settings", section:"certificates"}));
+            }
+        } catch {
+            if (!isCurrent()) return;
+            region.replaceChildren(node("p", t("Säkerhetsvarningarna kunde inte läsas. Uppdatera sidan för att försöka igen."), "hint"));
+        }
+    }
     async function render(ui) {
         const {state, api, node, button, field, hint, heading, dialog, notice, t} = ui;
         const table = (parent, headers, rows, emptyMessage = t("Inga träffar")) => {
@@ -14,7 +34,7 @@
         const content = document.getElementById("content");
         const section = state.settingsSection;
         const titles={people:"Globala roller",import:"Import",directory:"Inloggning och katalog",certificates:"Certifikat och säkerhet",about:"Om Valvra"};
-        const descriptions={people:"Globala roller ger administrativa uppgifter. Åtkomst till lösenord och licenser tilldelas på resursen eller resursgruppen.",import:"Importera till en destination där du har rätt att ändra innehåll.",directory:"Hantera kataloganslutningen för inloggning och sökning.",certificates:"Kontrollera certifikatmetadata och planera säker rotation.",about:"Versionsinformation för den körande applikationen."};
+        const descriptions={people:"Globala roller ger administrativa uppgifter. Åtkomst till lösenord och licenser tilldelas på resursen eller resursgruppen.",import:"Importera till en destination där du har rätt att ändra innehåll.",directory:"Hantera kataloganslutningen för inloggning och sökning.",certificates:"Granska säkerhetsvarningar och certifikat för den körande installationen.",about:"Versionsinformation för den körande applikationen."};
         heading(t(titles[section]),t(descriptions[section]));
         const sections = [["people","Globala roller",state.session.isAccessAdministrator], ["import","Import",state.session.isAccessAdministrator],
             ["directory","Katalog",state.session.isSystemAdministrator], ["certificates","Certifikat och säkerhet",true], ["about","Om Valvra",true]];
@@ -23,6 +43,18 @@
         const draftNotice = node("p", t("Kataloginställningar har osparade ändringar. Utkastet finns kvar i denna flik."), "hint");
         draftNotice.hidden = !dirty;
         content.append(draftNotice);
+        const detailed = section === "certificates";
+        const advisories = node("div", undefined, detailed ? "security-details" : "security-summary");
+        advisories.setAttribute("aria-live", "polite");
+        if (detailed) {
+            const securityPanel = panel(content, t("Säkerhetsvarningar"));
+            hint(securityPanel, t("Varningarna är rådgivande. Databasinställningar och certifikat ändras via serveroperatören. Efter omstart visas den nya konfigurationen här."));
+            advisories.append(node("p", t("Läser in…"), "hint"));
+            securityPanel.append(advisories);
+            if (window.ValvraSecurityAdvisories) securityPanel.append(window.ValvraSecurityAdvisories.manualChecks(node));
+        } else content.append(advisories);
+        // Keep the rest of Administration usable even if this optional read is slow or fails.
+        void showAdvisories(ui, advisories, detailed);
         if (section === "import") {
             const p = panel(content,t("Import"));
             hint(p,t("Import kräver behörighetsadministration och destinationens metadata- och ändringsrätt. Befintliga lösenord skrivs aldrig över."));

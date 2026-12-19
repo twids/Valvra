@@ -147,6 +147,7 @@ public sealed class AuditScopeTests
     public async Task ScopedAuditAndTargetChoicesStillRequireAuditorRole(string path)
     {
         await using var host = new TestWebHost(); using var client = host.Client("other");
+        await host.AddCsrfAsync(client);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(path)).StatusCode);
     }
 
@@ -154,6 +155,7 @@ public sealed class AuditScopeTests
     public async Task ApiAndExportUseIdenticalCombinedFiltersAndTargetsRetainDeletedObjects()
     {
         await using var host = new TestWebHost(); using var client = host.Client("user");
+        await host.AddCsrfAsync(client);
         using var scope = host.Services.CreateScope(); var vault = scope.ServiceProvider.GetRequiredService<VaultService>();
         var actor = new Actor("ad", "user", "User", new HashSet<string>(), true, true, true);
         var group = await vault.CreateGroupAsync(actor, "Root", null, "test", default);

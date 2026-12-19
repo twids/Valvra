@@ -28,6 +28,13 @@ public static class ValvraRegistration
         services.AddSingleton(modules); services.AddSingleton(identity);
         var database = configuration.GetSection("VaultDatabase").Get<VaultDatabaseOptions>() ?? new();
         var audit = configuration.GetSection("AuditDatabase").Get<AuditDatabaseOptions>() ?? new();
+        // Apply the same transport and authentication policy to settings saved by earlier versions.
+        if (database.Provider == "PostgreSql") database.ConnectionString = PostgreSqlConnection(new(database.ConnectionString));
+        if (audit.Provider == "PostgreSql")
+        {
+            audit.WriterConnectionString = PostgreSqlConnection(new(audit.WriterConnectionString));
+            audit.ReaderConnectionString = PostgreSqlConnection(new(audit.ReaderConnectionString));
+        }
         var keys = configuration.GetSection("KeyProtection").Get<KeyProtectionOptions>() ?? new();
         var ad = configuration.GetSection("ActiveDirectory").Get<ActiveDirectoryOptions>() ?? new();
         var ldap = configuration.GetSection("LdapTests").Get<LdapTestOptions>() ?? new();
@@ -63,6 +70,25 @@ public static class ValvraRegistration
         services.AddScoped<KeyRotationService>();
         services.AddSingleton<CredentialTestThrottle>(); services.AddScoped<CredentialTestService>();
         return services;
+    }
+
+    public static bool IsPostgreSqlHost(string? host) =>
+        !string.IsNullOrWhiteSpace(host) && host.Split(',').All(value => Uri.CheckHostName(value.Trim()) != UriHostNameType.Unknown);
+
+    public static string PostgreSqlConnection(NpgsqlConnectionStringBuilder connection)
+    {
+        if (!IsPostgreSqlHost(connection.Host) || connection.SslMode != SslMode.VerifyFull)
+            throw new InvalidOperationException("PostgreSQL requires a network host and SSL Mode=VerifyFull.");
+        // Npgsql 10 otherwise prefers GSS session encryption over certificate-verified TLS.
+        // GSS/SSPI authentication can still run inside that TLS connection.
+        connection.GssEncryptionMode = GssEncryptionMode.Disable;
+        connection.SearchPath = "public";
+        var allowed = string.IsNullOrEmpty(connection.Password) ? "GSS,SSPI" : "Password,MD5,ScramSHA256";
+        if (string.IsNullOrWhiteSpace(connection.RequireAuth)) connection.RequireAuth = allowed;
+        else if (connection.RequireAuth.Split(',', StringSplitOptions.TrimEntries)
+            .Except(allowed.Split(','), StringComparer.OrdinalIgnoreCase).Any())
+            throw new InvalidOperationException("PostgreSQL authentication must match the configured credentials.");
+        return connection.ConnectionString;
     }
 
     public static void ValidateProduction(IConfiguration configuration)
@@ -105,8 +131,9 @@ public static class ValvraRegistration
         if (provider == "PostgreSql")
         {
             var builder = new NpgsqlConnectionStringBuilder(connectionString);
-            if (string.IsNullOrWhiteSpace(builder.Database) || builder.SslMode != SslMode.VerifyFull)
-                throw new InvalidOperationException("PostgreSQL requires an explicit database and SSL Mode=VerifyFull.");
+            if (string.IsNullOrWhiteSpace(builder.Database))
+                throw new InvalidOperationException("PostgreSQL requires an explicit database.");
+            PostgreSqlConnection(builder);
             return "pg|" + builder.Host?.ToUpperInvariant() + "|" + builder.Port + "|" + builder.Database;
         }
         throw new InvalidOperationException("Unsupported database provider.");

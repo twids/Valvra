@@ -20,6 +20,8 @@ The migration/installation identity must never be used as the runtime identity. 
 
 Installation scripts: [MSSQL](../deploy/audit-sqlserver.sql) and [PostgreSQL](../deploy/audit-postgresql.sql). Run them as DBA in the audit database. Preserve the defined primary key and do not add other unique indexes without changing redelivery handling.
 
+On PostgreSQL, setup checks effective privileges and roles the login can assume with `SET ROLE`, including roles with inheritance disabled. Remove paths to table, schema or database ownership, administrative roles, schema creation, triggers, updates, deletes and truncation before retrying setup. Review both logins when a separate reader is configured.
+
 ## Delivery and outages
 
 Each event receives a UUID, UTC timestamp, the actor's stable provider/ID, target ID, operation, outcome and correlation ID. Passwords, license keys, account passwords, secret notes and cryptographic keys must never appear in audit records.
@@ -35,6 +37,8 @@ If the commit acknowledgment itself is lost, `CommitUncertain` is written instea
 Identical redeliveries are deduplicated through `(EventId, PayloadHash)`, without the writer reading the table. Different content with the same event ID becomes separate, visible records; it must not be overwritten or hidden. Normal delivery reuses the same outbox event and content. An unavailable audit database blocks new protected operations. The outbox is delivery status, not the authoritative history.
 
 ## Filter by resource and resource group
+
+**API clients** must obtain `csrfToken` from `GET /api/session`, retain the antiforgery cookie and send both that cookie and the token in the `X-CSRF-TOKEN` header with `GET /api/audit/export`. Use the same signed-in identity. This also applies to exports without a snapshot. A direct download link cannot supply the header. The web interface supplies it automatically.
 
 The audit view has separate selectors for **Resource** and **Resource group**, plus **Include subgroups** (enabled by default). They can be combined with date, actor and operation. All selections are combined with AND. A group without subgroups shows the group's own events and its directly associated resources. With subgroups enabled, historical descendant groups and their resources are included. Export this page uses the same filters and page position as the list, up to 200 events.
 

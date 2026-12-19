@@ -5,7 +5,10 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +28,31 @@ namespace Valvra.Tests;
 
 public sealed class WebSecurityTests
 {
+    [Fact]
+    public async Task LdapProfilesRequireACurrentDirectoryIdentityAndVerifiedVault()
+    {
+        await using var host = new TestWebHost();
+        using var client = host.Client("user");
+        var profiles = host.Services.GetRequiredService<Valvra.Infrastructure.Identity.LdapTestOptions>();
+        profiles.Profiles = [new() { Id = "default", Name = "Example", Server = "private.example.test", Domain = "private-domain" }];
+        var response = await client.GetStringAsync("/api/ldap-profiles");
+        Assert.Contains("Example", response);
+        Assert.DoesNotContain("private", response);
+
+        var directory = Assert.IsType<FakeDirectory>(host.Services.GetRequiredService<IDirectoryProvider>());
+        directory.IsEnabled = false;
+        using var denied = await client.GetAsync("/api/ldap-profiles");
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.DoesNotContain("Example", await denied.Content.ReadAsStringAsync());
+        Assert.Contains(host.Transport.Events, x => x.Action == "Identity.Rejected");
+
+        directory.IsEnabled = true;
+        using var scope = host.Services.CreateScope();
+        var checkpoints = Assert.IsType<MemoryCheckpointStore>(scope.ServiceProvider.GetRequiredService<IIntegrityCheckpointStore>());
+        checkpoints.Value = null;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("/api/ldap-profiles")).StatusCode);
+    }
+
     [Fact]
     public async Task DiagnosticCorrelationIsServerGeneratedAndMatchesErrorBody()
     {
@@ -59,6 +87,28 @@ public sealed class WebSecurityTests
         }
         Assert.Equal(HttpStatusCode.NotFound, (await authenticated.GetAsync("/api/not-a-real-endpoint")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await authenticated.GetAsync("/js/not-a-real-file.js")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ReconfigurationCannotStartWithoutTheInstalledCheckpoint()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        await using var host = new TestWebHost();
+        using var client = host.Client("user");
+        await host.AddCsrfAsync(client);
+        var store = host.Services.GetRequiredService<SetupConfigurationStore>();
+        var original = new InstallationSettings { Integrity = new() { InstallationId = Guid.NewGuid() } };
+        store.Save(original);
+        var token = store.Initialize();
+        client.DefaultRequestHeaders.Add("X-SETUP-TOKEN", token);
+        foreach (var endpoint in new[] { "validate", "finish" })
+        {
+            using var response = await client.PostAsJsonAsync("/api/setup/" + endpoint, new SetupRequest());
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.False(store.HasCheckpoint);
+            Assert.True(store.ValidateToken(token));
+            Assert.Equal(original.Integrity.InstallationId, store.ReadSettings()!.Integrity.InstallationId);
+        }
     }
 
     [Fact]
@@ -152,7 +202,108 @@ public sealed class WebSecurityTests
         Assert.Contains("no-store", html.Headers.CacheControl!.ToString());
         Assert.Equal("DENY", html.Headers.GetValues("X-Frame-Options").Single());
         Assert.Contains("frame-ancestors 'none'", html.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Contains("object-src 'none'", html.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal("same-origin", Assert.Single(html.Headers.GetValues("Cross-Origin-Resource-Policy")));
+        Assert.Equal("same-origin", Assert.Single(html.Headers.GetValues("Cross-Origin-Opener-Policy")));
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("http://localhost/api/resources")).StatusCode);
+    }
+
+    [Fact]
+    public async Task BrowserRequestsFromOtherOriginsCannotUseApiEvenWithWindowsSignIn()
+    {
+        await using var host = new TestWebHost();
+        using var client = host.Client("user");
+        await host.AddCsrfAsync(client);
+        var before = host.Transport.Events.Count;
+        foreach (var site in new[] { "cross-site", "same-site" })
+        {
+            client.DefaultRequestHeaders.Add("Sec-Fetch-Site", site);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/resources")).StatusCode);
+            foreach (var path in new[] { "/api/session", "/api/setup/status", "/api/audit/export", "/api/resources" })
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(path)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/api/groups", new { name = "Other origin" })).StatusCode);
+            client.DefaultRequestHeaders.Remove("Sec-Fetch-Site");
+        }
+        Assert.Equal(before, host.Transport.Events.Count);
+        client.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/resources")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AuditDownloadRequiresAntiforgeryBeforeRecordingOrSendingData()
+    {
+        await using var host = new TestWebHost();
+        using var client = host.Client("user");
+        using var session = await client.GetAsync("/api/session");
+        session.EnsureSuccessStatusCode();
+        var csrf = (await session.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("csrfToken").GetString();
+        var cookie = Assert.Single(session.Headers.GetValues("Set-Cookie"), x => x.StartsWith("__Host-Valvra-CSRF=", StringComparison.Ordinal));
+        Assert.Contains("path=/", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("domain=", cookie, StringComparison.OrdinalIgnoreCase);
+        foreach (var token in new[] { null, "invalid" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/api/audit/export");
+            if (token is not null) request.Headers.Add("X-CSRF-TOKEN", token);
+            using var blocked = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+            Assert.Null(blocked.Content.Headers.ContentDisposition);
+        }
+        using var otherSession = host.Client("user");
+        otherSession.DefaultRequestHeaders.Add("X-CSRF-TOKEN", csrf);
+        using var missingCookie = await otherSession.GetAsync("/api/audit/export");
+        Assert.Equal(HttpStatusCode.BadRequest, missingCookie.StatusCode);
+        using var differentCookie = await otherSession.GetAsync("/api/session");
+        differentCookie.EnsureSuccessStatusCode();
+        using var mismatch = await otherSession.GetAsync("/api/audit/export");
+        Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
+        Assert.DoesNotContain(host.Transport.Events, x => x.Action == "Audit.Export");
+        client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", csrf);
+        using var export = await client.GetAsync("/api/audit/export");
+        Assert.Equal(HttpStatusCode.OK, export.StatusCode);
+        Assert.Equal("attachment", export.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.Single(host.Transport.Events, x => x.Action == "Audit.Export");
+    }
+
+    [Fact]
+    public async Task OversizeBodiesAreRejectedBeforeProcessingSetupImportsOrVaultData()
+    {
+        await using var host = new TestWebHost();
+        using var client = host.Client("user");
+        await host.AddCsrfAsync(client);
+        var before = host.Transport.Events.Count;
+        foreach (var path in new[] { "/api/setup/draft", "/api/imports/batch", "/api/groups" })
+        {
+            using var body = new StringContent(new string(' ', 2 * 1024 * 1024 + 1), System.Text.Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync(path, body);
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        }
+        Assert.Equal(before, host.Transport.Events.Count);
+    }
+
+    [Fact]
+    public async Task KestrelAlsoLimitsStreamedRequestsWithoutContentLength()
+    {
+        await using var host = new TestWebHost(preview: true);
+        host.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        host.StartServer();
+        var address = host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false })
+        {
+            BaseAddress = new UriBuilder(address) { Host = "localhost" }.Uri
+        };
+        var status = await client.GetFromJsonAsync<JsonElement>("/api/setup/status");
+        client.DefaultRequestHeaders.Add("X-CSRF-TOKEN", status.GetProperty("csrfToken").GetString());
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/groups")
+        {
+            Content = new StringContent(new string(' ', 2 * 1024 * 1024) + "{}", System.Text.Encoding.UTF8, "application/json")
+        };
+        request.Headers.TransferEncodingChunked = true;
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Empty(host.Transport.Events);
     }
 
     [Fact]
@@ -248,6 +399,8 @@ internal sealed class TestWebHost(bool preview = false) : WebApplicationFactory<
         connection.Open(); builder.UseEnvironment("Testing");
         builder.ConfigureServices(services =>
         {
+            // Keep each synthetic host's antiforgery keys out of the user's key ring.
+            services.AddDataProtection().UseEphemeralDataProtectionProvider();
             services.RemoveAll<VaultDbContext>(); services.RemoveAll<DbContextOptions<VaultDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<VaultDbContext>>();
             services.AddDbContext<VaultDbContext>(options => options.UseSqlite(connection.ConnectionString));

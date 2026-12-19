@@ -99,7 +99,8 @@ public static class VaultApi
             await current.RunAsync(ctx, async actor => { await vault.SetDeletedAsync(actor, id, body.Deleted, body.Revision, ctx.TraceIdentifier, ctx.RequestAborted); return Results.NoContent(); }));
         api.MapPost("/secrets/{id:guid}/ldap-test", async (Guid id, HttpContext ctx, CurrentActor current, CredentialTestService tester) =>
             await current.RunAsync(ctx, async actor => Results.Ok(new { result = await tester.TestAsync(actor, id, ctx.TraceIdentifier, ctx.RequestAborted) })));
-        api.MapGet("/ldap-profiles", (LdapTestOptions ldap) => Results.Ok(ldap.Profiles.Select(x => new { x.Id, x.Name })));
+        api.MapGet("/ldap-profiles", (HttpContext ctx, CurrentActor current, LdapTestOptions ldap) =>
+            current.RunAsync(ctx, _ => Task.FromResult(Results.Ok(ldap.Profiles.Select(x => new { x.Id, x.Name })))));
 
         api.MapGet("/access/{kind}/{id:guid}", async (TargetKind kind, Guid id, HttpContext ctx, CurrentActor current, VaultService vault) =>
             await current.RunAsync(ctx, async actor => Results.Ok(await vault.AccessAsync(actor, kind, id, ctx.RequestAborted))));
@@ -165,8 +166,11 @@ public static class VaultApi
         api.MapGet("/audit/targets", async (HttpContext ctx, CurrentActor current, IAuditReader reader, IDirectoryProvider directory,GlobalRoleService globals) =>
             await current.RunAsync(ctx, async actor => Results.Ok(await AuditPresentation.NamesAsync(actor,AuditReader.BuildTargets(await globals.VisibleAuditAsync(actor,await reader.ReadSnapshotAsync(actor,new AuditQuery(null,null,null,null,null),ctx.RequestAborted),ctx.RequestAborted)),directory,ctx.RequestAborted))));
         api.MapGet("/audit/export", async (DateTimeOffset? from, DateTimeOffset? to, string? actorId, string? action,
-            Guid? targetId, int? offset, Guid? resourceId, Guid? groupId, bool? includeSubgroups, string? actorProvider,Guid? snapshotId, HttpContext ctx, CurrentActor current, IAuditReader reader, AuditService audit,AuditSnapshotStore snapshots,GlobalRoleService globals) =>
-            await current.RunAsync(ctx, async actor =>
+            Guid? targetId, int? offset, Guid? resourceId, Guid? groupId, bool? includeSubgroups, string? actorProvider,Guid? snapshotId, HttpContext ctx, CurrentActor current, IAuditReader reader, AuditService audit,AuditSnapshotStore snapshots,GlobalRoleService globals, IAntiforgery csrf) =>
+        {
+            // This GET both downloads sensitive data and commits an audit event.
+            await csrf.ValidateRequestAsync(ctx);
+            return await current.RunAsync(ctx, async actor =>
             {
                 var query=new AuditQuery(from,to,actorId,action,targetId,offset??0,resourceId,groupId,includeSubgroups??true,actorProvider);
                 var stamp=await globals.AuditAccessStampAsync(actor,ctx.RequestAborted);
@@ -175,7 +179,8 @@ public static class VaultApi
                 await audit.RecordAsync(actor, "Audit.Export", null, "Success", ctx.TraceIdentifier, ctx.RequestAborted);
                 await globals.RequireFreshAsync(actor, GlobalRole.Auditor, ctx.RequestAborted);
                 return Results.File(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(events), "application/json", "valvra-audit.json");
-            }));
+            });
+        });
         api.MapGet("/health", async (HttpContext ctx, CurrentActor current, Valvra.Infrastructure.Data.VaultDbContext db, AuditService audit) =>
             await current.RunAsync(ctx, async actor =>
             {

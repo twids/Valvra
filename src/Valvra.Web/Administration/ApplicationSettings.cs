@@ -2,7 +2,9 @@ using System.DirectoryServices.Protocols;
 using System.Text.RegularExpressions;
 using Valvra.Core;
 using Valvra.Infrastructure.Auditing;
+using Valvra.Infrastructure.Configuration;
 using Valvra.Infrastructure.Identity;
+using Valvra.Infrastructure.Security;
 using Valvra.Infrastructure.Services;
 using Valvra.Web.Setup;
 
@@ -129,8 +131,14 @@ public static class SettingsApi
     public static void MapSettingsApi(this WebApplication app)
     {
         var api = app.MapGroup("/api/settings").RequireAuthorization();
-        api.MapGet("/certificates", (HttpContext ctx, CurrentActor current, Valvra.Infrastructure.Security.KeyProtectionOptions keys,
-            Valvra.Infrastructure.Auditing.AuditDatabaseOptions audit, Valvra.Infrastructure.Security.IntegrityOptions integrity) =>
+        api.MapGet("/security-advisories", (HttpContext ctx, CurrentActor current, VaultDatabaseOptions vault,
+            AuditDatabaseOptions audit, KeyProtectionOptions keys, IntegrityOptions integrity) =>
+            current.RunAsync(ctx, actor => {
+                if (!actor.IsAccessAdministrator && !actor.IsSystemAdministrator) throw new AccessDeniedException();
+                return Task.FromResult(Results.Ok(SecurityAdvisories.Read(vault, audit, keys, integrity)));
+            }));
+        api.MapGet("/certificates", (HttpContext ctx, CurrentActor current, KeyProtectionOptions keys,
+            AuditDatabaseOptions audit, IntegrityOptions integrity) =>
             current.RunAsync(ctx, actor => {
                 if (!actor.IsAccessAdministrator && !actor.IsSystemAdministrator) throw new AccessDeniedException();
                 return Task.FromResult(Results.Ok(CertificateStatus.Read(keys, audit, integrity)));

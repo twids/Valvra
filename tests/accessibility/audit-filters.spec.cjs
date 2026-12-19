@@ -90,7 +90,8 @@ test('filter target failure leaves the audit list accessible', async ({page}) =>
 test('export keeps displayed events after new events arrive and refresh explicitly captures a new view',async({page})=>{
  const initial=page.waitForResponse(r=>r.url().includes('/api/audit?'));await page.goto('/audit');const before=await(await initial).json();await expect(page.getByRole('table')).toBeVisible();
  // The independently audited export adds a new matching event to the source.
- expect((await page.request.get('/api/audit/export')).ok()).toBe(true);
+ const session=await (await page.request.get('/api/session')).json();
+ expect((await page.request.get('/api/audit/export',{headers:{'X-CSRF-TOKEN':session.csrfToken}})).ok()).toBe(true);
  const download=page.waitForEvent('download');await page.getByRole('button',{name:'Exportera denna sida',exact:true}).click();const exported=JSON.parse(await fs.readFile(await(await download).path(),'utf8'));
  expect(exported.map(x=>x.Event.Id)).toEqual(before.map(x=>x.event.id));
  const refreshed=page.waitForResponse(r=>r.url().includes('/api/audit?'));await page.getByRole('button',{name:'Uppdatera auditvyn',exact:true}).click();

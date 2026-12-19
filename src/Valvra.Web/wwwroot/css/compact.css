@@ -267,6 +267,30 @@ label { margin-top: 12px; }
 .settings-panel .panel-body > .hint:first-child { margin-top: 0; }
 .settings-panel .panel-body > .hint:last-child { margin-bottom: 0; }
 .settings-panel .table-wrap { margin-block: 16px; }
+.security-advisory, .security-summary:not(:empty) {
+    background: #fff7e6;
+    border-inline-start: 3px solid #bc7410;
+    border-radius: 5px;
+    margin-block: 14px;
+    padding: 14px 16px;
+    overflow-wrap: anywhere;
+    color: var(--ink);
+    font-size: .9375rem;
+}
+.security-advisory strong, .security-summary strong, .security-remaining { color: #754100; font-weight: 650; }
+.security-advisory.critical { background: #fdf1ef; border-color: var(--danger); }
+.security-advisory.critical strong { color: var(--danger); }
+.security-advisory p, .security-summary p { margin: 5px 0 0; max-width: 76ch; }
+.security-targets { margin-top: 4px; font-size: .875rem; font-weight: 600; }
+.security-advisory .button, .security-summary .button { max-width: 100%; text-align: start; white-space: normal; }
+.security-advisory .button { margin-top: 10px; }
+.security-summary:not(:empty):not([hidden]) { max-width: 60rem; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; justify-content: space-between; }
+.notice.with-warnings { background: #fff7e6; border-color: #bc7410; color: #754100; }
+.security-manual { margin-top: 12px; }
+.security-manual summary { cursor: pointer; color: var(--green); font-weight: 600; padding-block: 8px; overflow-wrap: anywhere; }
+.security-manual ul { padding-inline-start: 20px; margin: 4px 0 0; }
+.security-manual li + li { margin-top: 6px; }
+.security-manual summary:focus-visible { outline: 3px solid var(--green); outline-offset: 3px; }
 .field-row > .filter-control {min-width: 0;}
 .resource-toolbar > .filter-control:first-child { flex: 2 1 220px; }
 .resource-toolbar label, .group-search label, .browse-options label { margin-top: 0; }

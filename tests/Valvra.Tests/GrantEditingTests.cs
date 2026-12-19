@@ -8,6 +8,37 @@ namespace Valvra.Tests;
 public sealed class GrantEditingTests
 {
     [Fact]
+    public async Task MissingRecipientsCanLoseRightsButCannotGainRightsOrLongerAccess()
+    {
+        await using var f = await VaultServiceTests.Fixture.CreateAsync();
+        var start = f.Clock.GetUtcNow();
+        var end = start.AddHours(1);
+        const VaultPermission read = VaultPermission.Metadata | VaultPermission.ReadSecret;
+        var id = await f.Vault.GrantAsync(f.User, new AccessGrant
+        {
+            TargetKind = TargetKind.Resource, TargetId = f.ResourceId, Provider = "ad", SubjectKind = SubjectKind.User,
+            SubjectId = "recipient", Permissions = read, StartsAt = start, ExpiresAt = end
+        }, "grant", default);
+        var permanent = await f.Vault.GrantAsync(f.User, new AccessGrant
+        {
+            TargetKind = TargetKind.Group, TargetId = f.GroupId, Provider = "ad", SubjectKind = SubjectKind.User,
+            SubjectId = "recipient", Permissions = VaultPermission.Metadata
+        }, "grant", default);
+        f.Directory.MissingSubjectId = "recipient";
+        Task Edit(VaultPermission permissions, DateTimeOffset? from, DateTimeOffset? to) =>
+            f.Vault.UpdateGrantAsync(f.User, id, permissions, from, to, 1, "edit", default);
+        await Assert.ThrowsAsync<VaultValidationException>(() => Edit(read, start.AddMinutes(-1), end));
+        await Assert.ThrowsAsync<VaultValidationException>(() => Edit(read, start, end.AddMinutes(1)));
+        await Assert.ThrowsAsync<VaultValidationException>(() => Edit(read, start, null));
+        await Assert.ThrowsAsync<VaultValidationException>(() =>
+            f.Vault.UpdateGrantAsync(f.User, permanent, read, null, null, 1, "edit", default));
+        Assert.DoesNotContain(f.Transport.Events, x => x.Action == "Access.Update" && x.Phase == AuditPhase.Committed);
+        await Edit(read, start, end.AddMinutes(-10));
+        await f.Vault.RevokeAsync(f.User, id, "remove", default);
+        Assert.False(await f.Db.Grants.AnyAsync(x => x.Id == id));
+    }
+
+    [Fact]
     public async Task UpdatingRightsRetainsRecipientAndChecksRevisionAndAudit()
     {
         await using var f=await VaultServiceTests.Fixture.CreateAsync();
