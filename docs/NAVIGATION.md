@@ -29,13 +29,24 @@ Switch between **Cards** and **Compact list** beside **Filters and view**. Expan
 
 Use **Resources** and **My accounts** by the search field to switch views. **My accounts** lists account titles and resource paths in pages of 50. Listing accounts never reveals a password. Enter part of an account title and press **Enter** to search across all pages. **Clear search** returns to the full list. After opening an account, use **← My accounts** or the browser's Back button to return to the same search and page.
 
-On a resource you manage, **Permissions** on the card opens access management directly. For an inherited grant or owner, **Manage in** opens the source group when you can manage it. Back returns to the original permissions dialog. Grant rows show scheduled, active, or expired validity.
+On a resource you manage, **Permissions** on the card opens access management directly. For an inherited grant or owner, **Manage in** opens the source group when you can manage it. Back returns to the original permissions dialog. Grant rows show scheduled, active, or expired validity. In **Grant access**, temporary read access fixes the permission level until you switch back. Switching back restores your earlier selection, including custom permissions. When editing an existing temporary grant, choose a permission level explicitly before removing its end date.
 
-In **License overview**, the four filter buttons count licenses that match the search. A single license can belong to several filters. For example, a license with all seats assigned also counts towards **With assigned seats**. The heading above the results shows assigned seats for the visible licenses. **Clear filters** clears the search and selects **All licenses** while keeping the sort order.
+In **License overview**, search by product, vendor, purchase reference or any part of the displayed resource path, including visible parent groups. Open the resource and use **← License overview** to return with the same search, sort order and filter. The four filter buttons count licenses that match the search. A single license can belong to several filters. For example, a license with all seats assigned also counts towards **With assigned seats**. The heading above the results shows assigned seats for the visible licenses. **Clear filters** clears the search and selects **All licenses** while keeping the sort order.
+
+## Creating and removing entries
+
+A resource group can contain subgroups and resources. A resource holds accounts and licenses. **My accounts** and **License overview** show the same records across resources. The path identifies where each record belongs.
+
+- On a resource, choose **+ Add account** or **+ Add license**. Check the destination in the form. Saving credentials changes only the vault record. **License overview** also lets you choose a destination when adding a license.
+- When a filter or previous selection could hide the new entry, the saved record opens by ID. Choose **Show all entries** on the resource, or **Back to filtered licenses** when you started from a filtered overview. No password or license key is revealed.
+- Under **More actions**, choose **Delete** to move an account or license to its resource's recycle bin. With the required rights, open **Resource actions → Recycle bin** to restore it. **License overview** also offers a license recycle bin.
+- Removing an empty group or resource is permanent. Move children before removing a group. A resource with retained history must remain in place, even when all entries are in the recycle bin. Deleting an empty resource opened from a group returns you to that group.
 
 When you create a resource from a group, the new resource opens in the selected destination group. If creation succeeds and the list cannot be refreshed, use **Retry** to load the list again. This leaves the saved resource in place and sends no further creation request.
 
-Resource search, group filters, subgroup selection and audit filters, including page position, are retained in page memory. Back/Forward restores the filters for the current history entry. Reloading or opening a new tab opens the correct view with default filters; filters are not shared with a colleague through the link.
+## Returning to a list
+
+Resource search, group filters, subgroup selection, license filters and audit filters, including page position, are retained in page memory. Back/Forward restores the filters for the current history entry. Reloading or opening a new tab opens the correct view with default filters; filters are not shared with a colleague through the link.
 
 When navigating within the app or through history, focus moves to the new view's main heading. The initial page load retains the normal tab order, with **Skip to main content** as the first link.
 

@@ -14,7 +14,7 @@ The interface and installation wizard are available in **Swedish and English**. 
 - **Plan an upgrade** by running `.\Valvra.Setup.exe plan` in the extracted target package. Select the IIS site to see its installed build, the package build and any pending vault migrations while it is running.
 - **Apply the upgrade** with `.\Valvra.Setup.exe upgrade` from the same package. Setup checks the target again, stops the dedicated pool and waits for its workers. Confirm the coordinated backup when prompted. Setup migrates the vault, grants the runtime account access to mapped vault tables, installs the program files and restores the previous pool state. A failed upgrade after downtime can be retried from the same package or recovered from backup. [Database account requirements](docs/DATABASES.md#server-setup-account)
 
-**Upgrading an existing site?** From 1.4.0 or 1.4.1, follow the [1.4.2 upgrade checklist](docs/OPERATIONS.md#update-to-142). Both databases keep their current schemas. From 1.3.0, follow the [vault migration procedure](docs/GLOBAL-ROLES-UPGRADE.md). Open `Upgrade.html` in the extracted target package for the offline guide. In builds with the web guide, open **Administration → About Valvra → Open upgrade guide** to check the ZIP file and prepare a printable plan.
+**Upgrading an existing site?** From 1.4.0, 1.4.1 or 1.4.2, follow the [1.4.3 upgrade checklist](docs/OPERATIONS.md#update-to-143). Both databases keep their current schemas. Check PostgreSQL authentication, certificates and audit roles before upgrading. External audit export clients now need an antiforgery cookie and header. From 1.3.0, follow the [vault migration procedure](docs/GLOBAL-ROLES-UPGRADE.md). Open `Upgrade.html` in the extracted target package for the offline guide. In builds with the web guide, open **Administration → About Valvra → Open upgrade guide** to check the ZIP file and prepare a printable plan.
 
 ### 1. Prepare the server
 
@@ -30,9 +30,9 @@ For Kerberos SSO with a custom IIS service identity, the AD administrator must r
 
 ### 2. Publish and install
 
-Download `Valvra-1.4.2-win-x64.zip` from [release 1.4.2](https://github.com/twids/Valvra/releases/tag/v1.4.2). Check the file's SHA-256 against the release's `SHA256SUMS.txt` and extract it on the server. The package contains the application, `Valvra.Setup.exe`, `Install-Iis.ps1`, SQL scripts and documentation. A fresh installation requires an empty vault. See [the changelog](CHANGELOG.md).
+Download `Valvra-1.4.3-win-x64.zip` from [release 1.4.3](https://github.com/twids/Valvra/releases/tag/v1.4.3). Check the file's SHA-256 against the release's `SHA256SUMS.txt` and extract it on the server. The package contains the application, `Valvra.Setup.exe`, `Install-Iis.ps1`, SQL scripts and documentation. A fresh installation requires an empty vault. See [the changelog](CHANGELOG.md).
 
-To build from source, check out tag `v1.4.2` and run the following commands with the .NET 10 SDK from the repository root.
+To build from source, check out tag `v1.4.3` and run the following commands with the .NET 10 SDK from the repository root.
 
 ```powershell
 dotnet restore
@@ -85,7 +85,7 @@ This version requires an **empty vault for a fresh installation**. Conversion of
 
 ### 4. Create your first vault
 
-Create a resource group, create a resource and grant an AD group read or modify permission. Then add passwords or licenses. Access administrators do not automatically receive permission to read secrets; their read access must also be granted explicitly.
+Create a resource group and add a resource inside it. Open **Permissions** and grant the appropriate AD users or groups the access they need. Adding content requires Metadata and Modify. Access administrators need an explicit grant to read secrets. On the resource, use **+ Add account** to save login details or **+ Add license** to register a license. See [navigation and recovery](docs/NAVIGATION.md).
 
 On **Resources**, press **Ctrl+K** (**⌘K** on Mac) to search by resource name, account title or license product. Choose **My accounts** to browse the accounts you can access, or **Filters and view** to narrow the resource list by name and group.
 

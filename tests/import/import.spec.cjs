@@ -65,13 +65,13 @@ test('old import completion cannot replace a new session or disable its secret c
     });
     await page.goto('/');
     await page.getByRole('link',{name:'Öppna resurs · Databasplattform',exact:true}).click();
-    await page.getByRole('button',{name:'Importera lösenord',exact:true}).click();
+    await openResourceImport(page);
     await file(page,'title,password\nOld session,synthetic-old');
     await page.getByRole('button',{name:'Förhandsgranska',exact:true}).click();
     const request=page.waitForRequest('**/api/imports/batch');
     await page.getByRole('button',{name:'Starta import',exact:true}).click(); await request;
     await page.getByRole('button',{name:'Stäng dialog',exact:true}).click();
-    await page.getByRole('button',{name:'Importera lösenord',exact:true}).click();
+    await openResourceImport(page);
     await file(page,'title,password\nNew session,synthetic-new');
     await page.getByRole('button',{name:'Förhandsgranska',exact:true}).click();
     const response=page.waitForResponse('**/api/imports/batch'); release(); await response;
@@ -176,7 +176,7 @@ test('a source branch maps to an existing group without creating its source hier
 test('blur offers safe file reselection with destination retained and no implicit import',async({page})=>{
  let writes=0;page.on('request',r=>{if(r.url().includes('/imports/batch'))writes++;});
  await page.goto('/');await page.getByRole('link',{name:'Öppna resurs · Databasplattform',exact:true}).click();
- await page.getByRole('button',{name:'Importera lösenord',exact:true}).click();await file(page,'title,password\nRecovery,never-retain-this');
+ await openResourceImport(page);await file(page,'title,password\nRecovery,never-retain-this');
  const target=await page.getByLabel('Resurs',{exact:true}).inputValue();
  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await page.getByRole('button',{name:'Välj filen igen',exact:true}).click();
  await file(page,'title,password\nRecovery,new-synthetic-value');await expect(page.getByLabel('Resurs',{exact:true})).toHaveValue(target);
@@ -208,4 +208,54 @@ test('English import mapping works on a narrow screen and previews source titles
     await audit(page);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
     await page.screenshot({path:'artifacts/import-mobile-preview.png'});
+});
+
+async function openResourceImport(page) {
+    await page.getByRole('button',{name:'Resursåtgärder',exact:true}).click();
+    await page.getByRole('menuitem',{name:'Importera lösenord',exact:true}).click();
+    await expect(page.getByRole('dialog')).toContainText('Förvald resurs · IT och infrastruktur / Databasplattform');
+}
+
+test('resource import requires the current destination even if another resource is writable', async ({page}) => {
+    const resources = await (await page.request.get('/api/resources')).json();
+    const current = resources.find(item => item.name === 'Databasplattform');
+    expect(resources.some(item => item.id !== current.id && (item.permissions & 5) === 5)).toBe(true);
+    let permissions = 0;
+    await page.route('**/api/resources', route => route.fulfill({json:resources.map(item =>
+        item.id === current.id ? {...item,permissions,canManage:true} : item
+    )}));
+    for (permissions of [0,1,4]) {
+        await page.goto('/resources/' + current.id);
+        await expect(page.getByText('Import till den här resursen kräver både Metadata och Ändra. Kontrollera Behörigheter.')).toBeVisible();
+        await expect(page.getByRole('button',{name:'Behörigheter',exact:true})).toBeVisible();
+        await page.getByRole('button',{name:'Resursåtgärder'}).click();
+        await expect(page.getByRole('menuitem',{name:'Importera lösenord'})).toHaveCount(0);
+        await expect(page.locator('input[type=file]')).toHaveCount(0);
+    }
+    await page.goto('/settings/import');
+    await page.getByRole('button',{name:'Importera lösenord',exact:true}).click();
+    await expect(page.locator('input[type=file]')).toBeVisible();
+    permissions = 5;
+    await page.goto('/resources/' + current.id);
+    await page.getByRole('button',{name:'Resursåtgärder'}).click();
+    permissions = 1;
+    await page.getByRole('menuitem',{name:'Importera lösenord'}).click();
+    await expect(page.locator('#page-error')).toContainText('Destinationen är inte längre tillgänglig');
+    await expect(page.locator('input[type=file]')).toHaveCount(0);
+});
+
+test('group import names a writable base group before file selection', async ({page}) => {
+    const groups = await (await page.request.get('/api/groups')).json();
+    const group = groups.find(item => item.name === 'IT och infrastruktur');
+    let rights = 1;
+    await page.route('**/api/groups', route => route.fulfill({json:[{...group,permissions:rights,canManage:true}]}));
+    await page.goto('/groups/' + group.id);
+    await expect(page.getByText(/Import till den här gruppen kräver/)).toBeVisible();
+    await expect(page.getByRole('button',{name:'Importera lösenord'})).toHaveCount(0);
+    rights = 5;
+    await page.reload();
+    await page.getByRole('button',{name:'Importera lösenord'}).click();
+    await expect(page.getByRole('dialog')).toContainText('Förvald basgrupp · IT och infrastruktur');
+    await file(page,'title,password\nGroup import,synthetic-test');
+    await expect(page.getByLabel('Basgrupp',{exact:true})).toHaveValue(group.id);
 });

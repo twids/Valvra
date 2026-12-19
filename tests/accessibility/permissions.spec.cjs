@@ -69,7 +69,7 @@ test('directory Enter searches, requires explicit selection, and invalidates a s
     await expect(results).toHaveValue(''); await expect(results.locator('option')).toHaveCount(1);
     await page.getByRole('button', {name:'Grant', exact:true}).click(); expect(writes).toBe(0);
     await search.press('Enter'); await expect(results.locator('option')).toHaveCount(3);
-    await results.selectOption('person-b'); await page.getByLabel('Access task',{exact:true}).selectOption('custom');await page.getByLabel('Read secrets', {exact:true}).check();
+    await results.selectOption('person-b'); await page.getByLabel('Permission level',{exact:true}).selectOption('custom');await page.getByLabel('Read secrets', {exact:true}).check();
     const posted = page.waitForRequest(r => r.url().endsWith('/api/grants') && r.method() === 'POST');
     await page.getByRole('button', {name:'Grant', exact:true}).click();
     expect((await posted).postDataJSON()).toMatchObject({subjectId:'person-b', provider:'ad', subjectKind:0, permissions:3});
@@ -78,7 +78,7 @@ test('directory Enter searches, requires explicit selection, and invalidates a s
 test('grant task presets show exact scope and preserve custom modify-only permissions',async({page})=>{
  let posted;await page.route('**/api/grants',route=>{posted=route.request().postDataJSON();return route.fulfill({status:204});});
  await page.route('**/api/directory?**',route=>route.fulfill({json:[{id:'stable-alex',provider:'ad',kind:0,name:'Alex Example',samAccountName:'alex.one'}]}));
- await grant(page);const task=page.getByLabel('Access task',{exact:true});await expect(task).toHaveValue('1');
+ await grant(page);const task=page.getByLabel('Permission level',{exact:true});await expect(task).toHaveValue('1');
  await page.getByLabel('Search Active Directory',{exact:true}).fill('Alex');await page.getByRole('button',{name:'Search',exact:true}).click();await page.getByLabel('Select result',{exact:true}).selectOption('stable-alex');
  await task.selectOption('7');const summary=page.getByRole('region',{name:'Review this grant',exact:true});
  await expect(summary).toContainText('Alex Example · alex.one');await expect(summary).toContainText('IT och infrastruktur / Databasplattform');
@@ -172,4 +172,65 @@ test('cancel and save return to permissions, revoke requires confirmation, names
     await page.getByRole('button',{name:'Revoke',exact:true}).click();
     await expect(permissions).toBeVisible(); expect(revokes).toBe(1);
     await expect(permissions.getByRole('status')).toContainText('Completed and audited');
+});
+
+for (const [level,permissions,label] of [
+    ['1',1,'Browse the list only'], ['3',3,'Reveal and copy'], ['7',7,'Reveal and edit'], ['custom',5,'Metadata, Modify']
+]) test('temporary access preserves the indefinite grant and submitted permissions for ' + level, async ({page}) => {
+    const writes = [];
+    await page.route('**/api/grants', route => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({status:204});
+    });
+    await page.route('**/api/directory/active', route => route.fulfill({json:[
+        {id:'test-person',provider:'ad',kind:0,name:'Alex Example'}
+    ]}));
+    await grant(page);
+    await page.getByLabel('Select result',{exact:true}).selectOption('test-person');
+    const preset = page.getByLabel('Permission level',{exact:true});
+    const validity = page.getByLabel('Validity',{exact:true});
+    const review = page.getByRole('region',{name:'Review this grant'});
+    if (level !== '1') await preset.selectOption(level);
+    if (level === 'custom') await page.getByLabel('Modify content',{exact:true}).check();
+    await validity.selectOption('temporary');
+    await expect(preset).toBeDisabled();
+    await expect(preset).toHaveValue('3');
+    await expect(review).toContainText('Reveal and copy');
+    await validity.selectOption('permanent');
+    await expect(preset).toBeEnabled();
+    await expect(preset).toHaveValue(level);
+    await expect(review).toContainText(label + ' · Indefinite');
+    await expect(review).toContainText('Alex Example');
+    expect(writes).toHaveLength(0);
+    await page.getByRole('button',{name:'Grant',exact:true}).click();
+    await expect.poll(() => writes.length).toBe(1);
+    expect(writes[0]).toMatchObject({subjectId:'test-person',permissions,startsAt:null,expiresAt:null});
+});
+
+test('changing an existing temporary grant to indefinite access requires an explicit level', async ({page}) => {
+    let written;
+    await page.route('**/api/access/1/*', async route => {
+        const response = await route.fetch(), data = await response.json();
+        Object.assign(data.grants[0],{permissions:3,startsAt:'2026-01-01T10:00:00Z',expiresAt:'2030-01-01T10:00:00Z'});
+        await route.fulfill({response,json:data});
+    });
+    await page.route('**/api/grants/*/update', route => {
+        written = route.request().postDataJSON();
+        return route.fulfill({status:204});
+    });
+    await page.goto('/resources');
+    await page.getByRole('link',{name:'Open resource · Databasplattform'}).click();
+    await page.getByRole('button',{name:'Permissions',exact:true}).click();
+    await page.getByRole('button',{name:/^Edit access ·/}).first().click();
+    await page.getByLabel('Validity',{exact:true}).selectOption('permanent');
+    const level = page.getByLabel('Permission level',{exact:true});
+    await expect(level).toHaveValue('');
+    await expect(level).toHaveAttribute('required','');
+    const save = page.getByRole('button',{name:'Save',exact:true});
+    await save.click();
+    await expect(level).toBeFocused();
+    expect(written).toBeUndefined();
+    await level.selectOption('1');
+    await save.click();
+    await expect.poll(() => written).toMatchObject({permissions:1,startsAt:null,expiresAt:null});
 });

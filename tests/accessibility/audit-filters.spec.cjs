@@ -32,6 +32,13 @@ test('audit resource/group filters and export share criteria and preserve access
     await page.getByRole('button', {name: 'Exportera denna sida', exact: true}).click();
     const exported = JSON.parse(await fs.readFile(await (await download).path(), 'utf8'));
     expect(exported.map(x => x.Event.Id)).toEqual(filtered.map(x => x.event.id));
+    const refresh = page.waitForRequest(request => request.url().includes('/api/audit?'));
+    await page.getByRole('button',{name:'Hämta senaste händelser',exact:true}).click();
+    const params = new URL((await refresh).url()).searchParams;
+    expect(params.get('action')).toBe('Secret.Create');
+    expect(params.get('offset')).toBe('0');
+    expect(params.has('snapshotId')).toBe(false);
+    await expect(page.getByLabel('Operation',{exact:true})).toHaveValue('License.Reveal');
     await page.setViewportSize({width: 320, height: 800});
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await expect(page.getByLabel('Resursgrupp', {exact: true})).toBeVisible();
@@ -89,23 +96,29 @@ test('filter target failure leaves the audit list accessible', async ({page}) =>
 
 test('export keeps displayed events after new events arrive and refresh explicitly captures a new view',async({page})=>{
  const initial=page.waitForResponse(r=>r.url().includes('/api/audit?'));await page.goto('/audit');const before=await(await initial).json();await expect(page.getByRole('table')).toBeVisible();
+ await expect(page.locator('#refresh')).toBeHidden();
+ await expect(page.getByRole('button',{name:'Hämta senaste händelser',exact:true})).toHaveCount(1);
  // The independently audited export adds a new matching event to the source.
  const session=await (await page.request.get('/api/session')).json();
  expect((await page.request.get('/api/audit/export',{headers:{'X-CSRF-TOKEN':session.csrfToken}})).ok()).toBe(true);
  const download=page.waitForEvent('download');await page.getByRole('button',{name:'Exportera denna sida',exact:true}).click();const exported=JSON.parse(await fs.readFile(await(await download).path(),'utf8'));
  expect(exported.map(x=>x.Event.Id)).toEqual(before.map(x=>x.event.id));
- const refreshed=page.waitForResponse(r=>r.url().includes('/api/audit?'));await page.getByRole('button',{name:'Uppdatera auditvyn',exact:true}).click();
- expect((await(await refreshed).json()).map(x=>x.event.id)).not.toEqual(before.map(x=>x.event.id));
+ const refreshed=page.waitForResponse(r=>r.url().includes('/api/audit?'));await page.getByRole('button',{name:'Hämta senaste händelser',exact:true}).click();
+ const response = await refreshed;
+ expect(new URL(response.url()).searchParams.has('snapshotId')).toBe(false);
+ expect((await response.json()).map(x=>x.event.id)).not.toEqual(before.map(x=>x.event.id));
+ await page.getByRole('link',{name:'Resurser',exact:true}).click();
+ await expect(page.locator('#refresh')).toBeVisible();
 });
 
 test('expired audit snapshot offers an explicit refresh instead of retrying the expired token',async({page})=>{
  let expired=false;await page.route('**/api/audit?*',route=>expired?route.fulfill({status:409,json:{error:'Expired synthetic view'}}):route.continue());
  await page.goto('/audit');await expect(page.getByRole('table')).toBeVisible();expired=true;
- await page.getByRole('button',{name:'Uppdatera auditvyn',exact:true}).click();await expect(page.getByText('Expired synthetic view',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Hämta senaste händelser',exact:true}).click();await expect(page.getByText('Expired synthetic view',{exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'Exportera denna sida',exact:true})).toBeDisabled();
  await expect(page.getByRole('table')).toHaveCount(0);
  await expect(page.getByLabel('Resurs', {exact:true})).toHaveCount(0);
- expired=false;await page.getByRole('button',{name:'Uppdatera auditvyn',exact:true}).last().click();await expect(page.getByText('Expired synthetic view',{exact:true})).toHaveCount(0);await expect(page.getByRole('table')).toBeVisible();
+ expired=false;await page.getByRole('button',{name:'Hämta senaste händelser',exact:true}).last().click();await expect(page.getByText('Expired synthetic view',{exact:true})).toHaveCount(0);await expect(page.getByRole('table')).toBeVisible();
 });
 
 test('an expired login page is not downloaded as an audit export', async ({page}) => {
@@ -120,11 +133,11 @@ test('an expired login page is not downloaded as an audit export', async ({page}
     expect(downloads).toBe(0);
 });
 
-for (const action of ['Uppdatera auditvyn', 'Exportera denna sida']) {
+for (const action of ['Hämta senaste händelser', 'Exportera denna sida']) {
     test(action + ' removes old audit rows after access changes', async ({page}) => {
         await page.goto('/audit');
         await expect(page.getByRole('table')).toBeVisible();
-        const endpoint = action === 'Uppdatera auditvyn' ? '**/api/audit?*' : '**/api/audit/export?*';
+        const endpoint = action === 'Hämta senaste händelser' ? '**/api/audit?*' : '**/api/audit/export?*';
         await page.route(endpoint, route => route.fulfill({status:403,json:{error:'Åtkomst nekad.'}}));
         await page.getByRole('button', {name:action,exact:true}).click();
         await expect(page.getByText('Åtkomsten till auditvyn kunde inte verifieras. Kontrollera din session igen.')).toBeFocused();

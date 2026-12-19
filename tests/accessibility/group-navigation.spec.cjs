@@ -267,7 +267,7 @@ test('late resource metadata cannot replace the group view after navigating back
     const response=page.waitForResponse(response=>/\/api\/resources\/[^/]+\/secrets$/.test(response.url()));
     release(); await response;
     await expect(page.getByRole('heading',{name:'IT och infrastruktur',level:1,exact:true})).toBeFocused();
-    await expect(page.getByRole('heading',{name:'Lösenord',level:2,exact:true})).toHaveCount(0);
+    await expect(page.getByRole('heading',{name:'Konton och lösenord',level:2,exact:true})).toHaveCount(0);
     await expect(page.getByRole('status').filter({hasText:'Synliga resurser'})).toHaveText('Synliga resurser: 3');
 });
 

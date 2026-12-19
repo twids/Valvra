@@ -140,7 +140,7 @@ test('resource tables and password/license dialogs satisfy automated WCAG rules'
     await audit(page);
     const actions = [
         'Visa · Administratörskonto', 'Visa nyckel · Exempellicens',
-        '+ Lägg till lösenord', '+ Lägg till licens',
+        '+ Lägg till konto', '+ Lägg till licens',
         'Historik · Administratörskonto', 'Historik · Exempellicens',
         'Tilldelningar · Exempellicens', 'Papperskorg', 'Behörigheter'
     ];
